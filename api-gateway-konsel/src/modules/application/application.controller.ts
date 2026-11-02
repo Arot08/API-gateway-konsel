@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -19,9 +21,10 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { ApplicationService } from './application.service.js';
 import { AddIpWhitelistDto } from './dto/add-ip.dto.js';
-import { AddVillageAccessDto } from './dto/add-village.dto.js';
+import { AddVillageAccessDto, UpdateVillageAccessDto } from './dto/add-village.dto.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
+import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
 
 @ApiTags('Manajemen Registrasi Aplikasi Eksternal')
 @Controller('api/v1/applications')
@@ -115,6 +118,56 @@ export class ApplicationController {
     @Body() dto: AddVillageAccessDto,
   ) {
     return this.appService.addVillageAccess(id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN_OPD')
+  @Put(':id/villages')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Perbarui/edit daftar otorisasi desa aplikasi (sinkronisasi penuh)',
+    description:
+      'Menggantikan seluruh daftar otorisasi desa untuk aplikasi ini sesuai pilihan yang diberikan.',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  async updateVillageAccess(
+    @Param('id') id: string,
+    @Body() dto: UpdateVillageAccessDto,
+  ) {
+    return this.appService.updateVillageAccess(id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN_OPD')
+  @Delete(':id/villages/:villageCode')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Cabut satu otorisasi kode desa dari aplikasi',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  @ApiParam({ name: 'villageCode', description: 'Kode Desa (cth: 01.2003)' })
+  async removeVillageAccess(
+    @Param('id') id: string,
+    @Param('villageCode') villageCode: string,
+  ) {
+    return this.appService.removeVillageAccess(id, villageCode);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN_OPD')
+  @Put(':id/scopes')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Perbarui cakupan izin / scope API aplikasi eksternal',
+    description:
+      'Memperbarui daftar API dan scope OAuth 2.0 yang dapat dipanggil oleh aplikasi eksternal.',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  async updateScopes(
+    @Param('id') id: string,
+    @Body() dto: UpdateApplicationScopesDto,
+  ) {
+    return this.appService.updateScopes(id, dto);
   }
 }
 

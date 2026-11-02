@@ -38,6 +38,7 @@ export interface ClientApplication {
   updatedAt: string;
   ipWhitelists?: ClientAppIp[];
   villageAccess?: ClientAppVillageAccess[];
+  allowedVillages?: string[];
   scopes?: ClientAppScope[];
 }
 
@@ -59,4 +60,62 @@ export interface RegisterAppResponseData {
   clientSecret: string;
   secretNotice: string;
 }
+
+export interface GatewayApiDefinition {
+  id: string;
+  name: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
+  path: string;
+  scope: string;
+  category: string;
+  description: string;
+}
+
+export const GATEWAY_API_CATALOG: GatewayApiDefinition[] = [
+  {
+    id: 'api-kecamatan',
+    name: 'Master Kecamatan',
+    method: 'GET',
+    path: '/api/kecamatan',
+    scope: 'siskeudes:wilayah:read',
+    category: 'Master Wilayah',
+    description: 'Mengambil daftar 25 kecamatan di Kab. Konawe Selatan beserta kalkulasi jumlah desa.',
+  },
+  {
+    id: 'api-desa',
+    name: 'Master Desa & Profil Aparatur',
+    method: 'GET',
+    path: '/api/desa',
+    scope: 'siskeudes:wilayah:read',
+    category: 'Master Wilayah',
+    description: 'Mengambil daftar desa, kontak kepala desa, dan profil aparatur (terikat otorisasi desa).',
+  },
+  {
+    id: 'api-apbdes',
+    name: 'Pagu Anggaran APBDes 2025',
+    method: 'GET',
+    path: '/api/siskeudes/apbdes',
+    scope: 'siskeudes:apbdes:read',
+    category: 'Keuangan Desa',
+    description: 'Mengambil data pagu APBDes Akun 4 (Pendapatan) & Akun 5 (Belanja) dengan filter Dana Desa.',
+  },
+  {
+    id: 'api-spp',
+    name: 'Penatausahaan & Realisasi SPP',
+    method: 'GET',
+    path: '/api/siskeudes/spp',
+    scope: 'siskeudes:spp:read',
+    category: 'Keuangan Desa',
+    description: 'Mengambil data Surat Permintaan Pembayaran (SPP) dan realisasi pencairan dana desa.',
+  },
+  {
+    id: 'api-referensi-kabkota',
+    name: 'Referensi Master Kab/Kota',
+    method: 'GET',
+    path: '/api/referensi/kabkota',
+    scope: 'siskeudes:referensi:read',
+    category: 'Referensi Sistem',
+    description: 'Mengambil referensi master kabupaten dan kota dari database SISKEUDES SQL Server.',
+  },
+];
 

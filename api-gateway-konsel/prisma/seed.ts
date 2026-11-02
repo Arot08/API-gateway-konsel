@@ -38,6 +38,58 @@ async function main() {
 
   // 2. Permissions
   const permissions = [
+    // Menu Access Permissions (Client Portal)
+    {
+      code: 'menu:dashboard',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Dashboard Utama',
+    },
+    {
+      code: 'menu:applications',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Manajemen Aplikasi Terdaftar',
+    },
+    {
+      code: 'menu:whitelist',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Whitelist IP & Batasan Akses Desa',
+    },
+    {
+      code: 'menu:credentials',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Kredensial & Manajemen OAuth 2.0',
+    },
+    {
+      code: 'menu:siskeudes',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Eksplorasi Data SISKEUDES 2025',
+    },
+    {
+      code: 'menu:monitoring',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Monitoring API & Performa Sistem',
+    },
+    {
+      code: 'menu:users',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Manajemen Pengguna',
+    },
+    {
+      code: 'menu:roles',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Peran & Hak Akses Menu',
+    },
+    {
+      code: 'menu:audit',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Audit Trail Aktivitas',
+    },
+    {
+      code: 'menu:settings',
+      groupName: 'MENU_ACCESS',
+      description: 'Akses Menu Pengaturan & Informasi Gateway',
+    },
+    // API & Gateway Operational Permissions
     {
       code: 'siskeudes:wilayah:read',
       groupName: 'SISKEUDES_MASTER',
@@ -64,16 +116,23 @@ async function main() {
     await prisma.permission.upsert({
       where: { code: p.code },
       create: p,
-      update: {},
+      update: { description: p.description, groupName: p.groupName },
     });
   }
 
-  // 3. Hubungkan seluruh permission ke SUPER_ADMIN
+  // 3. Hubungkan permission ke peran dasar
+  const allPermissions = await prisma.permission.findMany();
   const superAdminRole = await prisma.role.findUnique({
     where: { name: 'SUPER_ADMIN' },
   });
-  const allPermissions = await prisma.permission.findMany();
+  const adminOpdRole = await prisma.role.findUnique({
+    where: { name: 'ADMIN_OPD' },
+  });
+  const auditorRole = await prisma.role.findUnique({
+    where: { name: 'AUDITOR' },
+  });
 
+  // Hubungkan seluruh permission ke SUPER_ADMIN
   if (superAdminRole) {
     for (const perm of allPermissions) {
       await prisma.rolePermission.upsert({
@@ -85,6 +144,65 @@ async function main() {
         },
         create: {
           roleId: superAdminRole.id,
+          permissionId: perm.id,
+        },
+        update: {},
+      });
+    }
+  }
+
+  // Hubungkan permission default untuk ADMIN_OPD
+  if (adminOpdRole) {
+    const adminOpdCodes = [
+      'menu:dashboard',
+      'menu:applications',
+      'menu:whitelist',
+      'menu:credentials',
+      'menu:siskeudes',
+      'menu:monitoring',
+      'siskeudes:wilayah:read',
+      'siskeudes:apbdes:read',
+      'siskeudes:spp:read',
+      'gateway:apps:manage',
+    ];
+    for (const perm of allPermissions.filter((p) => adminOpdCodes.includes(p.code))) {
+      await prisma.rolePermission.upsert({
+        where: {
+          roleId_permissionId: {
+            roleId: adminOpdRole.id,
+            permissionId: perm.id,
+          },
+        },
+        create: {
+          roleId: adminOpdRole.id,
+          permissionId: perm.id,
+        },
+        update: {},
+      });
+    }
+  }
+
+  // Hubungkan permission default untuk AUDITOR
+  if (auditorRole) {
+    const auditorCodes = [
+      'menu:dashboard',
+      'menu:siskeudes',
+      'menu:monitoring',
+      'menu:audit',
+      'siskeudes:wilayah:read',
+      'siskeudes:apbdes:read',
+      'siskeudes:spp:read',
+    ];
+    for (const perm of allPermissions.filter((p) => auditorCodes.includes(p.code))) {
+      await prisma.rolePermission.upsert({
+        where: {
+          roleId_permissionId: {
+            roleId: auditorRole.id,
+            permissionId: perm.id,
+          },
+        },
+        create: {
+          roleId: auditorRole.id,
           permissionId: perm.id,
         },
         update: {},

@@ -3,6 +3,7 @@ import {
   Get,
   HttpException,
   HttpStatus,
+  Logger,
   Param,
   Query,
   Req,
@@ -35,6 +36,8 @@ import { ReferensiService } from './referensi.service.js';
 @RequireScopes('siskeudes:wilayah:read')
 @Controller('api/desa')
 export class DesaController {
+  private readonly logger = new Logger(DesaController.name);
+
   constructor(private readonly referensiService: ReferensiService) {}
 
   /**
@@ -80,6 +83,10 @@ export class DesaController {
         data,
       };
     } catch (error) {
+      this.logger.error(
+        `Gagal mengambil data master desa dari SQL Server: ${error instanceof Error ? error.message : error}`,
+        error instanceof Error ? error.stack : undefined,
+      );
       throw new HttpException(
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,

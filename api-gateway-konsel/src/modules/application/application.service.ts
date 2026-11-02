@@ -9,9 +9,10 @@ import crypto from 'node:crypto';
 import { normalizeVillageCode } from '../../common/utils/village.util.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AddIpWhitelistDto } from './dto/add-ip.dto.js';
-import { AddVillageAccessDto } from './dto/add-village.dto.js';
+import { AddVillageAccessDto, UpdateVillageAccessDto } from './dto/add-village.dto.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
+import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
 
 @Injectable()
 export class ApplicationService {
@@ -176,8 +177,10 @@ export class ApplicationService {
         secretPrefix: `${app.secretPrefix}****`,
         status: app.status,
         rateLimitPerMinute: app.rateLimitPerMinute,
+        villageAccess: app.villageAccess,
         allowedVillages: app.villageAccess.map((v) => v.kdDesa),
-        scopes: app.scopes.map((s) => s.permission.code),
+        scopes: app.scopes,
+        scopeCodes: app.scopes.map((s) => s.permission.code),
         ipWhitelists: app.ipWhitelists,
         createdAt: app.createdAt,
         updatedAt: app.updatedAt,
@@ -283,6 +286,146 @@ export class ApplicationService {
       message: `${normalizedList.length} kode desa berhasil ditambahkan ke otorisasi aplikasi`,
       totalAuthorizedVillages: allVillages.length,
       allowedVillages: allVillages.map((v) => v.kdDesa),
+    };
+  }
+
+  /**
+   * Mengedit/memperbarui daftar otorisasi desa (sinkronisasi penuh: replace all)
+   */
+  async updateVillageAccess(id: string, dto: UpdateVillageAccessDto) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    const rawList = dto.villageCodes || [];
+    const normalizedList = Array.from(
+      new Set(rawList.map(normalizeVillageCode).filter(Boolean)),
+    );
+
+    // Jalankan dalam transaksi Prisma MySQL
+    await this.prisma.$transaction(async (tx) => {
+      // Hapus seluruh otorisasi desa lama
+      await tx.clientAppVillageAccess.deleteMany({
+        where: { clientAppId: id },
+      });
+
+      // Tambahkan daftar baru jika ada
+      if (normalizedList.length > 0) {
+        await tx.clientAppVillageAccess.createMany({
+          data: normalizedList.map((kdDesa) => ({
+            clientAppId: id,
+            kdDesa,
+          })),
+        });
+      }
+    });
+
+    const allVillages = await this.prisma.clientAppVillageAccess.findMany({
+      where: { clientAppId: id },
+      orderBy: { kdDesa: 'asc' },
+    });
+
+    return {
+      statusCode: 200,
+      message: `Otorisasi desa berhasil diperbarui (${normalizedList.length} desa)`,
+      totalAuthorizedVillages: allVillages.length,
+      villageAccess: allVillages,
+      allowedVillages: allVillages.map((v) => v.kdDesa),
+    };
+  }
+
+  /**
+   * Menghapus satu otorisasi kode desa dari aplikasi
+   */
+  async removeVillageAccess(id: string, villageCode: string) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    const cleanCode = normalizeVillageCode(villageCode);
+    const deleteResult = await this.prisma.clientAppVillageAccess.deleteMany({
+      where: {
+        clientAppId: id,
+        kdDesa: cleanCode,
+      },
+    });
+
+    return {
+      statusCode: 200,
+      message: `Otorisasi kode desa '${villageCode}' berhasil dicabut (${deleteResult.count} entri dihapus).`,
+    };
+  }
+
+  /**
+   * Memperbarui cakupan izin / scope API aplikasi eksternal
+   */
+  async updateScopes(id: string, dto: UpdateApplicationScopesDto) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    const requestedScopes = Array.from(new Set(dto.scopes || []));
+
+    // Pastikan seluruh permission code terdaftar di tabel permissions
+    for (const code of requestedScopes) {
+      await this.prisma.permission.upsert({
+        where: { code },
+        create: {
+          code,
+          groupName: code.startsWith('siskeudes:') ? 'SISKEUDES_API' : 'GENERAL_API',
+          description: `Hak akses endpoint ${code}`,
+        },
+        update: {},
+      });
+    }
+
+    // Hapus relasi scopes lama
+    await this.prisma.clientAppScope.deleteMany({
+      where: { clientAppId: id },
+    });
+
+    // Tambah relasi scopes baru
+    if (requestedScopes.length > 0) {
+      const permissions = await this.prisma.permission.findMany({
+        where: { code: { in: requestedScopes } },
+      });
+
+      if (permissions.length > 0) {
+        await this.prisma.clientAppScope.createMany({
+          data: permissions.map((p) => ({
+            clientAppId: id,
+            permissionId: p.id,
+          })),
+        });
+      }
+    }
+
+    // Ambil detail scopes terbaru
+    const updatedScopes = await this.prisma.clientAppScope.findMany({
+      where: { clientAppId: id },
+      include: { permission: true },
+    });
+
+    this.logger.log(
+      `Scopes aplikasi '${app.appName}' diperbarui: [${requestedScopes.join(', ')}]`,
+    );
+
+    return {
+      statusCode: 200,
+      message: 'Hak akses API & Scope aplikasi berhasil diperbarui',
+      data: {
+        id: app.id,
+        appName: app.appName,
+        scopes: updatedScopes.map((s) => ({
+          id: s.id,
+          permissionId: s.permissionId,
+          code: s.permission.code,
+          description: s.permission.description,
+        })),
+      },
     };
   }
 }

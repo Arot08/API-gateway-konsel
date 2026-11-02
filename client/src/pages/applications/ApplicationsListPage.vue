@@ -7,13 +7,15 @@ import BaseButton from '@/components/common/BaseButton.vue';
 import BaseInput from '@/components/common/BaseInput.vue';
 import BaseBadge from '@/components/common/BaseBadge.vue';
 import BaseModal from '@/components/common/BaseModal.vue';
+import VillageSelector from '@/components/applications/VillageSelector.vue';
 import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import applicationsService from '@/services/applications.service';
 import { useNotificationStore } from '@/stores/notification.store';
-import type {
-  ClientApplication,
-  CreateApplicationPayload,
-  RegisterAppResponseData,
+import {
+  type ClientApplication,
+  type CreateApplicationPayload,
+  type RegisterAppResponseData,
+  GATEWAY_API_CATALOG,
 } from '@/types/application.types';
 import { Search, Plus, Eye, RefreshCw, Copy, Check, AlertTriangle } from 'lucide-vue-next';
 
@@ -37,19 +39,15 @@ const form = ref<{
   organization: string;
   rateLimitPerMinute: number;
   whitelistedIps: string;
-  villageCodes: string;
-  scopeWilayah: boolean;
-  scopeApbdes: boolean;
-  scopeSpp: boolean;
+  villageCodes: string[];
+  selectedScopes: string[];
 }>({
   appName: '',
   organization: '',
   rateLimitPerMinute: 60,
   whitelistedIps: '127.0.0.1',
-  villageCodes: '01.2003',
-  scopeWilayah: true,
-  scopeApbdes: false,
-  scopeSpp: false,
+  villageCodes: ['01.2003'],
+  selectedScopes: ['siskeudes:wilayah:read'],
 });
 
 // State Secret Reveal Modal
@@ -102,20 +100,14 @@ async function handleRegister() {
     return;
   }
 
-  const scopes: string[] = [];
-  if (form.value.scopeWilayah) scopes.push('siskeudes:wilayah:read');
-  if (form.value.scopeApbdes) scopes.push('siskeudes:apbdes:read');
-  if (form.value.scopeSpp) scopes.push('siskeudes:spp:read');
+  const scopes = Array.from(new Set(form.value.selectedScopes));
 
   const ips = form.value.whitelistedIps
     .split(',')
     .map((ip) => ip.trim())
     .filter(Boolean);
 
-  const villages = form.value.villageCodes
-    .split(',')
-    .map((v) => v.trim())
-    .filter(Boolean);
+  const villages = Array.from(new Set(form.value.villageCodes));
 
   const payload: CreateApplicationPayload = {
     appName: form.value.appName.trim(),
@@ -295,7 +287,7 @@ onMounted(() => {
       :open="showRegisterModal"
       title="Daftarkan Aplikasi Eksternal Baru"
       subtitle="Membuat Client ID dan menerbitkan Client Secret berkekuatan tinggi"
-      size="lg"
+      size="xl"
       @update:open="showRegisterModal = $event"
     >
       <form
@@ -338,42 +330,51 @@ onMounted(() => {
           />
         </div>
 
-        <BaseInput
-          v-model="form.villageCodes"
-          label="Otorisasi Kode Desa Awal (Pisahkan Koma)"
-          placeholder="contoh: 01.2003, 01.2004"
-          hint="Kode desa sesuai database SISKEUDES 2025"
-        />
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+            Otorisasi Akses Desa / Wilayah SISKEUDES
+          </label>
+          <VillageSelector
+            v-model="form.villageCodes"
+            max-height="max-h-60"
+          />
+        </div>
 
         <!-- Scopes Selection -->
         <div>
           <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-            Hak Akses Scope Awal
+            Pilih Hak Akses API Awal
           </label>
-          <div class="space-y-2 text-xs text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <label class="flex items-center gap-2 cursor-pointer">
+          <div class="space-y-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200 max-h-48 overflow-y-auto">
+            <label
+              v-for="api in GATEWAY_API_CATALOG"
+              :key="api.id"
+              class="flex items-start gap-2.5 p-2 rounded-lg border transition-all cursor-pointer select-none"
+              :class="
+                form.selectedScopes.includes(api.scope)
+                  ? 'bg-blue-50/70 border-blue-300 text-blue-900 shadow-2xs'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              "
+            >
               <input
-                v-model="form.scopeWilayah"
+                v-model="form.selectedScopes"
                 type="checkbox"
-                class="rounded text-blue-600 focus:ring-blue-500"
+                :value="api.scope"
+                class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-4 w-4 mt-0.5"
               >
-              <span><strong>siskeudes:wilayah:read</strong> — Membaca master kecamatan dan desa</span>
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                v-model="form.scopeApbdes"
-                type="checkbox"
-                class="rounded text-blue-600 focus:ring-blue-500"
-              >
-              <span><strong>siskeudes:apbdes:read</strong> — Membaca anggaran APBDes dan RAB</span>
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                v-model="form.scopeSpp"
-                type="checkbox"
-                class="rounded text-blue-600 focus:ring-blue-500"
-              >
-              <span><strong>siskeudes:spp:read</strong> — Membaca SPP dan pencairan kas</span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="px-1.5 py-0.2 rounded text-[9px] font-bold font-mono bg-blue-100 text-blue-700">
+                    {{ api.method }}
+                  </span>
+                  <span class="font-bold text-xs truncate">
+                    {{ api.name }}
+                  </span>
+                </div>
+                <div class="text-[10px] text-slate-500 truncate mt-0.5">
+                  {{ api.path }} &bull; {{ api.description }}
+                </div>
+              </div>
             </label>
           </div>
         </div>

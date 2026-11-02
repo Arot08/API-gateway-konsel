@@ -23,6 +23,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Dashboard Utama',
       requiresAuth: true,
+      permission: 'menu:dashboard',
     },
   },
   {
@@ -32,6 +33,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Manajemen Aplikasi Terdaftar',
       requiresAuth: true,
+      permission: 'menu:applications',
     },
   },
   {
@@ -41,6 +43,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Detail Aplikasi Terdaftar',
       requiresAuth: true,
+      permission: 'menu:applications',
     },
   },
   {
@@ -50,6 +53,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Whitelist IP & Akses Desa',
       requiresAuth: true,
+      permission: 'menu:whitelist',
     },
   },
   {
@@ -59,6 +63,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Kredensial & OAuth 2.0',
       requiresAuth: true,
+      permission: 'menu:credentials',
     },
   },
   {
@@ -68,6 +73,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Monitoring Layanan & Database',
       requiresAuth: true,
+      permission: 'menu:monitoring',
     },
   },
   {
@@ -77,6 +83,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Eksplorasi Data SISKEUDES 2025',
       requiresAuth: true,
+      permission: 'menu:siskeudes',
     },
   },
   {
@@ -86,6 +93,17 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Manajemen Pengguna',
       requiresAuth: true,
+      permission: 'menu:users',
+    },
+  },
+  {
+    path: '/roles',
+    name: 'Roles',
+    component: () => import('@/pages/roles/RolesPage.vue'),
+    meta: {
+      title: 'Peran & Hak Akses Menu',
+      requiresAuth: true,
+      permission: 'menu:roles',
     },
   },
   {
@@ -95,6 +113,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Audit Trail Aktivitas',
       requiresAuth: true,
+      permission: 'menu:audit',
     },
   },
   {
@@ -104,6 +123,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Pengaturan & Informasi Sistem',
       requiresAuth: true,
+      permission: 'menu:settings',
     },
   },
   {
@@ -169,6 +189,11 @@ router.beforeEach((to, _from, next) => {
   // Pengalihan untuk guestOnly (misal sudah login tidak perlu buka /login)
   if (to.meta.guestOnly && authStore.isAuthenticated) {
     return next('/dashboard');
+  }
+
+  // Proteksi hak akses peran / izin menu client
+  if (to.meta.permission && !authStore.hasPermission(to.meta.permission as string)) {
+    return next('/403');
   }
 
   next();

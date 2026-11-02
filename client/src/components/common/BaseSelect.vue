@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: string): void;
+  (e: 'update:modelValue', value: string | number): void;
 }>();
 
 const selectClasses = computed(() => {
@@ -44,7 +44,10 @@ const selectClasses = computed(() => {
 
 function onChange(event: Event) {
   const target = event.target as HTMLSelectElement;
-  emit('update:modelValue', target.value);
+  const rawValue = target.value;
+  const matchedOpt = props.options.find((opt) => String(opt.value) === rawValue);
+  const finalValue = matchedOpt !== undefined ? matchedOpt.value : rawValue;
+  emit('update:modelValue', finalValue);
 }
 </script>
 

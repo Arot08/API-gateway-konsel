@@ -52,6 +52,7 @@ const menuGroups: NavigationGroup[] = [
         name: 'Dashboard',
         path: '/dashboard',
         icon: LayoutDashboard,
+        permission: 'menu:dashboard',
       },
     ],
   },
@@ -62,16 +63,19 @@ const menuGroups: NavigationGroup[] = [
         name: 'Aplikasi Terdaftar',
         path: '/applications',
         icon: Layers,
+        permission: 'menu:applications',
       },
       {
         name: 'Whitelist Akses',
         path: '/whitelist',
         icon: ShieldCheck,
+        permission: 'menu:whitelist',
       },
       {
         name: 'Kredensial & OAuth',
         path: '/credentials',
         icon: KeyRound,
+        permission: 'menu:credentials',
       },
     ],
   },
@@ -83,11 +87,13 @@ const menuGroups: NavigationGroup[] = [
         path: '/siskeudes',
         icon: Database,
         badge: '2025',
+        permission: 'menu:siskeudes',
       },
       {
         name: 'Monitoring API',
         path: '/monitoring',
         icon: Activity,
+        permission: 'menu:monitoring',
       },
     ],
   },
@@ -95,23 +101,44 @@ const menuGroups: NavigationGroup[] = [
     title: 'Tata Kelola Sistem',
     items: [
       {
-        name: 'Pengguna & Peran',
+        name: 'Manajemen Pengguna',
         path: '/users',
         icon: Users,
+        permission: 'menu:users',
+      },
+      {
+        name: 'Peran & Hak Akses',
+        path: '/roles',
+        icon: ShieldCheck,
+        permission: 'menu:roles',
       },
       {
         name: 'Audit Aktivitas',
         path: '/audit',
         icon: FileText,
+        permission: 'menu:audit',
       },
       {
         name: 'Pengaturan',
         path: '/settings',
         icon: Settings,
+        permission: 'menu:settings',
       },
     ],
   },
 ];
+
+const visibleMenuGroups = computed(() => {
+  return menuGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        if (!item.permission) return true;
+        return authStore.hasPermission(item.permission);
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
+});
 
 function isItemActive(path: string): boolean {
   if (path === '/dashboard') {
@@ -127,7 +154,7 @@ function handleLogout() {
 }
 
 const currentBreadcrumb = computed(() => {
-  for (const group of menuGroups) {
+  for (const group of visibleMenuGroups.value) {
     for (const item of group.items) {
       if (isItemActive(item.path)) {
         return item.name;
@@ -188,7 +215,7 @@ const currentBreadcrumb = computed(() => {
         <!-- Navigation Menus -->
         <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-6">
           <div
-            v-for="(group, idx) in menuGroups"
+            v-for="(group, idx) in visibleMenuGroups"
             :key="idx"
             class="space-y-1"
           >

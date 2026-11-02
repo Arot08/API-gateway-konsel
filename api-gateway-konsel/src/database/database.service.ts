@@ -11,6 +11,7 @@ import sql, { ConnectionPool, config as SqlConfig } from 'mssql';
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
   private pool: ConnectionPool | null = null;
+  private connectingPromise: Promise<ConnectionPool | null> | null = null;
   public readonly sql = sql;
 
   constructor(private readonly configService: ConfigService) {}
@@ -31,6 +32,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       return this.pool;
     }
 
+    if (this.connectingPromise) {
+      return this.connectingPromise;
+    }
+
     const dbConfig = this.configService.get<SqlConfig>('database');
 
     if (!dbConfig) {
@@ -38,23 +43,34 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    try {
-      this.logger.log(
-        `Menghubungkan ke SQL Server di ${dbConfig.server}:${dbConfig.port}/${dbConfig.database}...`,
-      );
-      this.pool = new sql.ConnectionPool(dbConfig);
-      await this.pool.connect();
-      this.logger.log('Koneksi ke database SQL Server berhasil terhubung.');
-      return this.pool;
-    } catch (error) {
-      this.logger.warn(
-        `Gagal terhubung ke SQL Server: ${error instanceof Error ? error.message : error}`,
-      );
-      this.logger.warn(
-        'Aplikasi tetap berjalan. Pastikan service SQL Server aktif dan variabel di .env sudah sesuai.',
-      );
-      return null;
-    }
+    this.connectingPromise = (async () => {
+      try {
+        this.logger.log(
+          `Menghubungkan ke SQL Server di ${dbConfig.server}:${dbConfig.port}/${dbConfig.database}...`,
+        );
+        const newPool = new sql.ConnectionPool(dbConfig);
+        newPool.on('error', (err) => {
+          this.logger.warn(`SQL Server Pool Warning: ${err?.message || err}`);
+          this.pool = null;
+        });
+        await newPool.connect();
+        this.pool = newPool;
+        this.logger.log('Koneksi ke database SQL Server berhasil terhubung.');
+        return this.pool;
+      } catch (error) {
+        this.logger.warn(
+          `Gagal terhubung ke SQL Server: ${error instanceof Error ? error.message : error}`,
+        );
+        this.logger.warn(
+          'Aplikasi tetap berjalan. Pastikan service SQL Server aktif dan variabel di .env sudah sesuai.',
+        );
+        return null;
+      } finally {
+        this.connectingPromise = null;
+      }
+    })();
+
+    return this.connectingPromise;
   }
 
   /**
@@ -93,10 +109,47 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Mendeteksi apakah error berasal dari pemutusan koneksi/timeout SQL Server
+   */
+  private isConnectionError(error: any): boolean {
+    const msg = (error?.message || '').toLowerCase();
+    const code = error?.code || '';
+    return (
+      code === 'ECONNRESET' ||
+      code === 'ETIMEOUT' ||
+      code === 'ESOCKET' ||
+      code === 'ECONNREFUSED' ||
+      msg.includes('connection lost') ||
+      msg.includes('connection is closed') ||
+      msg.includes('failed to connect') ||
+      msg.includes('closed') ||
+      msg.includes('timeout')
+    );
+  }
+
+  /**
    * Menjalankan query SQL dengan parameter binding (mencegah SQL Injection).
-   * Contoh: query('SELECT * FROM Users WHERE id = @id', { id: 1 })
+   * Otomatis melakukan reconnect dan retry sekali jika koneksi terputus.
    */
   async query<T = any>(
+    queryText: string,
+    params?: Record<string, any>,
+  ): Promise<T[]> {
+    try {
+      return await this.rawQuery<T>(queryText, params);
+    } catch (error: any) {
+      if (this.isConnectionError(error)) {
+        this.logger.warn(
+          `Koneksi SQL Server terputus/timeout (${error?.message || error}). Me-reconnect dan mencoba ulang query...`,
+        );
+        this.pool = null;
+        return await this.rawQuery<T>(queryText, params);
+      }
+      throw error;
+    }
+  }
+
+  private async rawQuery<T = any>(
     queryText: string,
     params?: Record<string, any>,
   ): Promise<T[]> {
@@ -133,6 +186,24 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
    * Menjalankan Stored Procedure di SQL Server
    */
   async executeProcedure<T = any>(
+    procedureName: string,
+    params?: Record<string, any>,
+  ): Promise<T[]> {
+    try {
+      return await this.rawExecuteProcedure<T>(procedureName, params);
+    } catch (error: any) {
+      if (this.isConnectionError(error)) {
+        this.logger.warn(
+          `Koneksi SQL Server terputus/timeout (${error?.message || error}). Me-reconnect dan mencoba ulang procedure...`,
+        );
+        this.pool = null;
+        return await this.rawExecuteProcedure<T>(procedureName, params);
+      }
+      throw error;
+    }
+  }
+
+  private async rawExecuteProcedure<T = any>(
     procedureName: string,
     params?: Record<string, any>,
   ): Promise<T[]> {

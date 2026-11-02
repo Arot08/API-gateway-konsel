@@ -181,6 +181,10 @@ async function bootstrap() {
       'Pendaftaran aplikasi pihak ketiga, IP Whitelist, dan otorisasi desa',
     )
     .addTag(
+      'Manajemen Pengguna & Peran Dashboard',
+      'Layanan manajemen akun pengguna, penetapan peran, dan hak akses menu client',
+    )
+    .addTag(
       'Master Wilayah (Kecamatan & Desa)',
       'Layanan data master Kecamatan dan Desa Kabupaten Konawe Selatan (Database 2025)',
     )

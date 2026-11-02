@@ -12,6 +12,7 @@ import { HealthController } from './health/health.controller.js';
 import { ReferensiModule } from './referensi/referensi.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ApplicationModule } from './modules/application/application.module.js';
+import { UserModule } from './modules/user/user.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { ApplicationModule } from './modules/application/application.module.js';
     PrismaModule,
     AuthModule,
     ApplicationModule,
+    UserModule,
     GatewayModule,
     ReferensiModule,
   ],

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import BaseCard from '@/components/common/BaseCard.vue';
@@ -8,12 +8,17 @@ import BaseBadge from '@/components/common/BaseBadge.vue';
 import BaseInput from '@/components/common/BaseInput.vue';
 import BaseModal from '@/components/common/BaseModal.vue';
 import ConfirmModal from '@/components/common/ConfirmModal.vue';
+import VillageSelector from '@/components/applications/VillageSelector.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ErrorState from '@/components/common/ErrorState.vue';
 import applicationsService from '@/services/applications.service';
+import { siskeudesService } from '@/services/siskeudes.service';
 import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
-import type { ClientApplication } from '@/types/application.types';
+import {
+  type ClientApplication,
+  GATEWAY_API_CATALOG,
+} from '@/types/application.types';
 import {
   ArrowLeft,
   Plus,
@@ -23,6 +28,13 @@ import {
   Ban,
   Shield,
   Lock,
+  KeyRound,
+  CheckSquare,
+  Square,
+  SlidersHorizontal,
+  Trash2,
+  Search,
+  X,
 } from 'lucide-vue-next';
 
 const route = useRoute();
@@ -48,11 +60,76 @@ const newIpDesc = ref('');
 const ipSubmitting = ref(false);
 const ipError = ref<string | null>(null);
 
-// Add Village Access Modal
-const showAddVillageModal = ref(false);
-const newVillageCode = ref('');
+// Village Access Modal (Add & Edit)
+const showVillageModal = ref(false);
+const selectedVillageCodes = ref<string[]>([]);
 const villageSubmitting = ref(false);
 const villageError = ref<string | null>(null);
+
+function openVillageModal() {
+  const current =
+    app.value?.villageAccess?.map((v) => v.kdDesa) ||
+    app.value?.allowedVillages ||
+    [];
+  selectedVillageCodes.value = [...current];
+  villageError.value = null;
+  showVillageModal.value = true;
+}
+
+// Single Village Delete
+const villageToDelete = ref<string | null>(null);
+const showDeleteVillageConfirm = ref(false);
+const deletingVillage = ref(false);
+
+function promptDeleteVillage(kdDesa: string) {
+  villageToDelete.value = kdDesa;
+  showDeleteVillageConfirm.value = true;
+}
+
+// Scopes / API Access Modal
+const showScopesModal = ref(false);
+const selectedScopes = ref<string[]>([]);
+const scopesSubmitting = ref(false);
+
+function openScopesModal() {
+  if (app.value?.scopes) {
+    selectedScopes.value = app.value.scopes
+      .map((s: any) => (typeof s === 'string' ? s : s.permission?.code || ''))
+      .filter(Boolean);
+  } else if ((app.value as any)?.scopeCodes) {
+    selectedScopes.value = [...(app.value as any).scopeCodes];
+  } else {
+    selectedScopes.value = [];
+  }
+  showScopesModal.value = true;
+}
+
+function selectAllScopes() {
+  const allScopes = Array.from(new Set(GATEWAY_API_CATALOG.map((api) => api.scope)));
+  selectedScopes.value = allScopes;
+}
+
+function deselectAllScopes() {
+  selectedScopes.value = [];
+}
+
+async function handleSaveScopes() {
+  scopesSubmitting.value = true;
+  try {
+    await applicationsService.updateScopes(appId, selectedScopes.value);
+    notification.success(
+      'Hak Akses API Diperbarui',
+      `Cakupan izin API untuk aplikasi '${app.value?.appName}' berhasil disimpan.`,
+    );
+    showScopesModal.value = false;
+    await loadDetail();
+  } catch (err: any) {
+    const msg = err.response?.data?.message || err.message || 'Gagal memperbarui hak akses API.';
+    notification.error('Gagal Simpan Scope', Array.isArray(msg) ? msg.join(', ') : msg);
+  } finally {
+    scopesSubmitting.value = false;
+  }
+}
 
 async function loadDetail() {
   loading.value = true;
@@ -136,39 +213,116 @@ async function handleAddIp() {
   }
 }
 
-async function handleAddVillage() {
+async function handleSaveVillages() {
   villageError.value = null;
-  const code = newVillageCode.value.trim();
-
-  if (!code) {
-    villageError.value = 'Kode desa wajib diisi.';
-    return;
-  }
-
-  if (code.length < 3) {
-    villageError.value = 'Kode desa harus minimal 3 karakter (contoh: 01.2003).';
-    return;
-  }
-
   villageSubmitting.value = true;
   try {
-    await applicationsService.addVillageAccess(appId, code);
+    await applicationsService.updateVillageAccess(appId, selectedVillageCodes.value);
     notification.success(
-      'Otorisasi Desa Ditambahkan',
-      `Kode desa ${code} berhasil diotorisasi untuk aplikasi ini.`,
+      'Otorisasi Desa Diperbarui',
+      `Otorisasi ${selectedVillageCodes.value.length} desa berhasil disimpan ke database.`,
     );
-    newVillageCode.value = '';
-    showAddVillageModal.value = false;
+    showVillageModal.value = false;
     await loadDetail();
   } catch (err: any) {
-    villageError.value = err?.message || 'Gagal menambahkan otorisasi desa.';
+    villageError.value = err?.message || 'Gagal menyimpan otorisasi desa.';
   } finally {
     villageSubmitting.value = false;
   }
 }
 
-onMounted(() => {
-  loadDetail();
+async function confirmDeleteVillage() {
+  if (!villageToDelete.value) return;
+  deletingVillage.value = true;
+  try {
+    await applicationsService.deleteVillageAccess(appId, villageToDelete.value);
+    notification.success(
+      'Otorisasi Dicabut',
+      `Kode desa ${villageToDelete.value} berhasil dihapus dari aplikasi.`,
+    );
+    showDeleteVillageConfirm.value = false;
+    villageToDelete.value = null;
+    await loadDetail();
+  } catch (err: any) {
+    notification.error('Gagal Mencabut', err?.message || 'Terjadi kesalahan sistem.');
+  } finally {
+    deletingVillage.value = false;
+  }
+}
+
+// Master wilayah: pemetaan kode desa -> nama desa & kecamatan
+const desaInfoMap = ref<Record<string, { namaDesa: string; namaKecamatan: string }>>({});
+
+function normVillageCode(code: string): string {
+  const t = (code || '').trim();
+  return t.endsWith('.') ? t.slice(0, -1) : t;
+}
+
+function getDesaInfo(kdDesa: string) {
+  return desaInfoMap.value[normVillageCode(kdDesa)];
+}
+
+function cleanWilayahName(name?: string): string {
+  return (name || '')
+    .replace(/^PEMERINTAH DESA\s+/i, '')
+    .replace(/^KECAMATAN\s+/i, '');
+}
+
+// Filter tabel otorisasi desa
+const villageSearch = ref('');
+const villageKecFilter = ref('');
+
+const kecamatanOptions = computed(() => {
+  const set = new Set<string>();
+  for (const v of app.value?.villageAccess || []) {
+    const kec = getDesaInfo(v.kdDesa)?.namaKecamatan;
+    if (kec) set.add(kec);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+});
+
+const filteredVillageAccess = computed(() => {
+  const q = villageSearch.value.toLowerCase().trim();
+  return (app.value?.villageAccess || []).filter((v) => {
+    const info = getDesaInfo(v.kdDesa);
+    if (villageKecFilter.value && info?.namaKecamatan !== villageKecFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      v.kdDesa.toLowerCase().includes(q) ||
+      (info?.namaDesa || '').toLowerCase().includes(q) ||
+      (info?.namaKecamatan || '').toLowerCase().includes(q)
+    );
+  });
+});
+
+const hasVillageFilter = computed(() => !!villageSearch.value || !!villageKecFilter.value);
+
+function resetVillageFilter() {
+  villageSearch.value = '';
+  villageKecFilter.value = '';
+}
+
+async function loadWilayahNames() {
+  try {
+    const res = await siskeudesService.getDesa();
+    const map: Record<string, { namaDesa: string; namaKecamatan: string }> = {};
+    for (const d of res.data || []) {
+      map[normVillageCode(d.kdDesa)] = {
+        namaDesa: cleanWilayahName(d.namaDesa),
+        namaKecamatan: cleanWilayahName(d.namaKecamatan),
+      };
+    }
+    desaInfoMap.value = map;
+  } catch {
+    // Nama wilayah bersifat pelengkap; tabel tetap tampil dengan kode desa
+  }
+}
+
+onMounted(async () => {
+  await loadDetail();
+  loadWilayahNames();
 });
 </script>
 
@@ -329,32 +483,65 @@ onMounted(() => {
           </BaseCard>
 
           <BaseCard title="Cakupan Izin & Scope (ClientAppScope)">
+            <template #actions>
+              <BaseButton
+                variant="outline"
+                size="sm"
+                @click="openScopesModal"
+              >
+                <KeyRound class="w-3.5 h-3.5 mr-1 text-blue-600" />
+                Atur Hak Akses API
+              </BaseButton>
+            </template>
+
             <div class="space-y-3">
               <p class="text-xs text-slate-500">
-                Scope izin yang diberikan kepada aplikasi untuk memanggil endpoint API Gateway:
+                Pilih API mana saja yang diizinkan untuk dipanggil oleh aplikasi ini:
               </p>
+
+              <!-- List of Authorized APIs -->
               <div
                 v-if="app.scopes && app.scopes.length > 0"
-                class="flex flex-wrap gap-2"
+                class="space-y-2"
               >
-                <span
-                  v-for="s in app.scopes"
-                  :key="s.id"
-                  class="px-2.5 py-1 rounded-md text-xs font-mono font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                <div
+                  v-for="api in GATEWAY_API_CATALOG.filter((item) => app?.scopes?.some((s: any) => (typeof s === 'string' ? s === item.scope : s.permission?.code === item.scope)))"
+                  :key="api.id"
+                  class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200"
                 >
-                  {{ s.permission?.code || `Permission #${s.permissionId}` }}
-                </span>
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 font-mono">
+                      {{ api.method }}
+                    </span>
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold text-slate-800 truncate">
+                        {{ api.name }}
+                      </div>
+                      <div class="text-[11px] font-mono text-slate-500 truncate">
+                        {{ api.path }}
+                      </div>
+                    </div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                    {{ api.scope }}
+                  </span>
+                </div>
               </div>
               <p
                 v-else
-                class="text-xs text-slate-400 italic"
+                class="text-xs text-slate-400 italic p-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-center"
               >
-                Belum ada scope khusus yang diberikan.
+                Belum ada hak akses API yang diberikan. Klik tombol "Atur Hak Akses API" di atas untuk memilih API.
               </p>
 
-              <div class="pt-3 border-t border-slate-100 flex items-center gap-1.5 text-xs text-slate-500">
-                <Shield class="w-3.5 h-3.5 text-slate-400" />
-                <span>Otorisasi diverifikasi oleh ScopesGuard pada setiap pemanggilan API.</span>
+              <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                <div class="flex items-center gap-1.5">
+                  <Shield class="w-3.5 h-3.5 text-blue-600" />
+                  <span>Otorisasi diverifikasi oleh ScopesGuard pada setiap pemanggilan API.</span>
+                </div>
+                <span class="text-[11px] font-bold text-blue-700">
+                  {{ app.scopes?.length || 0 }} Scope Aktif
+                </span>
               </div>
             </div>
           </BaseCard>
@@ -419,60 +606,146 @@ onMounted(() => {
         </BaseCard>
 
         <!-- Section: Village Access Codes -->
-        <BaseCard title="Otorisasi Akses Kode Desa (Village Access Restriction)">
+        <BaseCard :title="app.villageAccess?.length ? `Otorisasi Akses Kode Desa (${app.villageAccess.length} Desa Terdaftar)` : 'Otorisasi Akses Kode Desa (Village Access Restriction)'">
           <template #actions>
             <BaseButton
               variant="primary"
               size="sm"
-              @click="showAddVillageModal = true"
+              @click="openVillageModal"
             >
-              <Plus class="w-4 h-4" />
-              Tambah Desa
+              <SlidersHorizontal class="w-3.5 h-3.5" />
+              Atur / Edit Otorisasi Desa
             </BaseButton>
           </template>
 
           <div
             v-if="app.villageAccess && app.villageAccess.length > 0"
-            class="overflow-x-auto rounded-lg border border-slate-200"
+            class="space-y-3"
+          >
+            <!-- Filter Bar -->
+            <div class="flex flex-col sm:flex-row gap-2">
+              <div class="relative flex-1">
+                <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  v-model="villageSearch"
+                  type="text"
+                  placeholder="Cari kode / nama desa / kecamatan..."
+                  class="w-full pl-9 pr-8 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                />
+                <button
+                  v-if="villageSearch"
+                  type="button"
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  @click="villageSearch = ''"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <select
+                v-model="villageKecFilter"
+                class="sm:w-56 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white uppercase"
+              >
+                <option value="">
+                  Semua Kecamatan
+                </option>
+                <option
+                  v-for="kec in kecamatanOptions"
+                  :key="kec"
+                  :value="kec"
+                >
+                  {{ kec }}
+                </option>
+              </select>
+              <button
+                v-if="hasVillageFilter"
+                type="button"
+                class="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg text-slate-600 bg-white hover:bg-slate-100 border border-slate-300 cursor-pointer"
+                @click="resetVillageFilter"
+              >
+                <X class="w-3.5 h-3.5" />
+                Reset
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-500">
+              Menampilkan <span class="font-bold text-slate-800">{{ filteredVillageAccess.length }}</span>
+              dari <span class="font-bold text-slate-800">{{ app.villageAccess.length }}</span> desa
+            </p>
+
+          <div
+            class="overflow-x-auto max-h-96 overflow-y-auto rounded-lg border border-slate-200"
           >
             <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 border-b border-slate-200 uppercase font-semibold text-slate-600">
+              <thead class="bg-slate-50 border-b border-slate-200 uppercase font-semibold text-slate-600 sticky top-0">
                 <tr>
-                  <th class="px-4 py-2.5 w-44">
+                  <th class="px-4 py-2.5 w-36">
                     Kode Desa Terotorisasi
                   </th>
                   <th class="px-4 py-2.5">
-                    Keterangan Akses
+                    Kecamatan
                   </th>
                   <th class="px-4 py-2.5">
+                    Nama Desa
+                  </th>                  
+                  <th class="px-4 py-2.5">
+                    Keterangan Akses
+                  </th>
+                  <th class="px-4 py-2.5 w-36">
                     Tanggal Otorisasi
+                  </th>
+                  <th class="px-4 py-2.5 w-20 text-right">
+                    Aksi
                   </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
                 <tr
-                  v-for="v in app.villageAccess"
+                  v-for="v in filteredVillageAccess"
                   :key="v.id"
-                  class="hover:bg-slate-50/70"
+                  class="hover:bg-slate-50/70 transition-colors"
                 >
-                  <td class="px-4 py-2.5 font-mono font-bold text-blue-700 bg-blue-50/50">
+                  <td class="px-4 py-2.5 font-mono font-bold text-blue-700 bg-blue-50/40">
                     {{ v.kdDesa }}
                   </td>
+                  <td class="px-4 py-2.5 text-slate-700 uppercase">
+                    {{ getDesaInfo(v.kdDesa)?.namaKecamatan || '-' }}
+                  </td>
+                  <td class="px-4 py-2.5 text-slate-900 font-semibold uppercase">
+                    {{ getDesaInfo(v.kdDesa)?.namaDesa || '-' }}
+                  </td>                  
                   <td class="px-4 py-2.5 text-slate-700">
                     Aplikasi berwenang membaca data desa ini
                   </td>
-                  <td class="px-4 py-2.5 text-slate-500">
+                  <td class="px-4 py-2.5 text-slate-500 font-mono text-[11px]">
                     {{ new Date(v.createdAt).toLocaleDateString('id-ID') }}
+                  </td>
+                  <td class="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      class="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                      title="Cabut Otorisasi Desa Ini"
+                      @click="promptDeleteVillage(v.kdDesa)"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="filteredVillageAccess.length === 0">
+                  <td
+                    colspan="6"
+                    class="px-4 py-6 text-center text-slate-400"
+                  >
+                    Tidak ada desa yang cocok dengan pencarian/filter.
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          </div>
           <div
             v-else
             class="text-center py-6 text-xs text-slate-400"
           >
-            Belum ada batasan kode desa. (Aplikasi default tidak memiliki akses ke data desa privat).
+            Belum ada batasan kode desa. Klik tombol "Atur / Edit Otorisasi Desa" di atas untuk memilih desa yang diizinkan.
           </div>
         </BaseCard>
       </template>
@@ -540,17 +813,17 @@ onMounted(() => {
       </form>
     </BaseModal>
 
-    <!-- MODAL TAMBAH KODE DESA -->
+    <!-- MODAL ATUR & EDIT KODE DESA -->
     <BaseModal
-      :open="showAddVillageModal"
-      title="Tambah Otorisasi Kode Desa"
-      subtitle="Format kode desa dengan atau tanpa titik akan dinormalisasi secara otomatis"
-      size="md"
-      @update:open="showAddVillageModal = $event"
+      :open="showVillageModal"
+      title="Atur & Edit Otorisasi Akses Desa"
+      subtitle="Centang desa yang boleh diakses oleh aplikasi ini, atau uncentang untuk mencabut izinnya di database MySQL"
+      size="xl"
+      @update:open="showVillageModal = $event"
     >
       <form
         class="space-y-4"
-        @submit.prevent="handleAddVillage"
+        @submit.prevent="handleSaveVillages"
       >
         <div
           v-if="villageError"
@@ -558,29 +831,151 @@ onMounted(() => {
         >
           {{ villageError }}
         </div>
-        <BaseInput
-          v-model="newVillageCode"
-          label="Kode Desa (SISKEUDES 2025)"
-          placeholder="contoh: 01.2003"
-          hint="Gunakan format string kode desa (contoh: 01.2003 untuk Desa Lapoa)"
-          required
+
+        <VillageSelector
+          v-model="selectedVillageCodes"
+          max-height="max-h-72"
         />
-        <div class="pt-2 flex justify-end gap-2 border-t border-slate-100">
+
+        <div class="pt-3 flex justify-between items-center border-t border-slate-100">
+          <p class="text-xs text-slate-500">
+            Terpilih: <span class="font-bold text-slate-800">{{ selectedVillageCodes.length }}</span> desa
+          </p>
+          <div class="flex gap-2">
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              @click="showVillageModal = false"
+            >
+              Batal
+            </BaseButton>
+            <BaseButton
+              variant="primary"
+              size="sm"
+              type="submit"
+              :loading="villageSubmitting"
+            >
+              Simpan Perubahan ({{ selectedVillageCodes.length }} Desa)
+            </BaseButton>
+          </div>
+        </div>
+      </form>
+    </BaseModal>
+
+    <!-- MODAL KONFIRMASI CABUT OTORISASI SATU DESA -->
+    <ConfirmModal
+      :open="showDeleteVillageConfirm"
+      title="Cabut Otorisasi Desa"
+      :message="`Apakah Anda yakin ingin mencabut izin akses kode desa '${villageToDelete}' dari aplikasi ini?`"
+      confirm-text="Ya, Cabut Otorisasi"
+      variant="danger"
+      :loading="deletingVillage"
+      @update:open="showDeleteVillageConfirm = $event"
+      @confirm="confirmDeleteVillage"
+    />
+
+    <!-- ========================================================= -->
+    <!-- MODAL: ATUR HAK AKSES API & SCOPES -->
+    <!-- ========================================================= -->
+    <BaseModal
+      v-model:open="showScopesModal"
+      title="Atur Hak Akses API Aplikasi"
+      :subtitle="`Pilih endpoint API mana saja yang diizinkan untuk dipanggil oleh ${app?.appName || 'aplikasi ini'}`"
+      size="lg"
+    >
+      <form
+        class="space-y-4"
+        @submit.prevent="handleSaveScopes"
+      >
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div>
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800">
+              Daftar API Gateway Konawe Selatan:
+            </h4>
+            <p class="text-[11px] text-slate-500">
+              Centang API yang boleh dipanggil menggunakan access token aplikasi ini.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+              @click="selectAllScopes"
+            >
+              <CheckSquare class="w-3.5 h-3.5" />
+              Pilih Semua API
+            </button>
+            <span class="text-slate-300">|</span>
+            <button
+              type="button"
+              class="text-[11px] font-semibold text-slate-500 hover:text-slate-700 flex items-center gap-1 cursor-pointer"
+              @click="deselectAllScopes"
+            >
+              <Square class="w-3.5 h-3.5" />
+              Batal Semua
+            </button>
+          </div>
+        </div>
+
+        <!-- Checklist of Available APIs -->
+        <div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+          <label
+            v-for="api in GATEWAY_API_CATALOG"
+            :key="api.id"
+            class="flex items-start gap-3 p-3 rounded-xl border transition-all cursor-pointer select-none"
+            :class="
+              selectedScopes.includes(api.scope)
+                ? 'bg-blue-50/70 border-blue-300 shadow-2xs'
+                : 'bg-white border-slate-200 hover:bg-slate-50'
+            "
+          >
+            <input
+              v-model="selectedScopes"
+              type="checkbox"
+              :value="api.scope"
+              class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-4 w-4 mt-0.5"
+            >
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold font-mono bg-blue-100 text-blue-700">
+                    {{ api.method }}
+                  </span>
+                  <span class="text-xs font-bold text-slate-900">
+                    {{ api.name }}
+                  </span>
+                </div>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                  {{ api.scope }}
+                </span>
+              </div>
+              <p class="text-xs font-mono text-slate-600 bg-slate-100/60 px-2 py-0.5 rounded inline-block">
+                {{ api.path }}
+              </p>
+              <p class="text-[11px] text-slate-500">
+                {{ api.description }}
+              </p>
+            </div>
+          </label>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-4 border-t border-slate-200">
           <BaseButton
-            variant="secondary"
-            size="sm"
             type="button"
-            @click="showAddVillageModal = false"
+            variant="outline"
+            size="sm"
+            @click="showScopesModal = false"
           >
             Batal
           </BaseButton>
           <BaseButton
+            type="submit"
             variant="primary"
             size="sm"
-            type="submit"
-            :loading="villageSubmitting"
+            :loading="scopesSubmitting"
           >
-            Simpan Otorisasi Desa
+            Simpan Hak Akses API
           </BaseButton>
         </div>
       </form>

@@ -3,6 +3,9 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
+import { ReferensiModule } from './referensi/referensi.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
+import { ApplicationModule } from './modules/application/application.module.js';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -24,11 +27,134 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // Konfigurasi Swagger OpenAPI Documentation
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('API Gateway Konsel')
+  // =========================================================================
+  // 1. DOKUMENTASI SWAGGER: KHUSUS SISKEUDES 2025 (/docs/siskeudes)
+  // =========================================================================
+  const siskeudesSwaggerConfig = new DocumentBuilder()
+    .setTitle('API SISKEUDES 2025 - Kab. Konawe Selatan')
     .setDescription(
-      'Dokumentasi interaktif OpenAPI / Swagger untuk API Gateway Konsel, Layanan OAuth 2.0, dan Database SQL Server SISKEUDES Kabupaten Konawe Selatan',
+      'Dokumentasi resmi OpenAPI khusus layanan integrasi data SISKEUDES (Sistem Keuangan Desa) Kabupaten Konawe Selatan Tahun Anggaran 2025: Master Wilayah, Kecamatan, Desa, Profil Aparatur, Pagu APBDes, dan Realisasi Belanja.',
+    )
+    .setVersion('1.0.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Masukkan Access Token Bearer dari /api/v1/auth/login atau /api/v1/oauth/token',
+      },
+      'JWT-Auth',
+    )
+    .addTag(
+      'Master Wilayah (Kecamatan & Desa)',
+      'Layanan data master Kecamatan dan Desa Kabupaten Konawe Selatan (Database 2025)',
+    )
+    .addTag(
+      'Referensi Wilayah',
+      'Layanan data referensi SQL Server (Kabupaten, Kota, dll)',
+    )
+    .build();
+
+  const siskeudesCustomOptions = {
+    customSiteTitle: 'API SISKEUDES 2025 - Kab. Konawe Selatan',
+    customCss: `
+      .swagger-ui .topbar {
+        background-color: #0f172a;
+        border-bottom: 3px solid #10b981;
+        padding: 12px 0;
+      }
+      .swagger-ui .topbar-wrapper a svg,
+      .swagger-ui .topbar-wrapper a span {
+        display: none !important;
+      }
+      .swagger-ui .topbar-wrapper a::after {
+        content: '🏛️ API SISKEUDES 2025 - Kab. Konawe Selatan';
+        color: #ffffff;
+        font-size: 1.15rem;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+      }
+    `,
+  };
+
+  const siskeudesDocument = SwaggerModule.createDocument(
+    app,
+    siskeudesSwaggerConfig,
+    {
+      include: [ReferensiModule],
+    },
+  );
+  SwaggerModule.setup('docs/siskeudes', app, siskeudesDocument, siskeudesCustomOptions);
+  SwaggerModule.setup('api-docs/siskeudes', app, siskeudesDocument, siskeudesCustomOptions);
+
+  // =========================================================================
+  // 2. DOKUMENTASI SWAGGER: KHUSUS APLIKASI LAIN & OPD (/docs/applain)
+  // =========================================================================
+  const applainSwaggerConfig = new DocumentBuilder()
+    .setTitle('API Layanan Aplikasi Eksternal & OPD - Kab. Konawe Selatan')
+    .setDescription(
+      'Dokumentasi OpenAPI untuk penukaran token OAuth 2.0 (RFC 6749), registrasi aplikasi pihak ketiga, IP Whitelist, dan layanan integrasi antar-aplikasi Organisasi Perangkat Daerah (OPD).',
+    )
+    .setVersion('1.0.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Masukkan Access Token Bearer',
+      },
+      'JWT-Auth',
+    )
+    .addTag(
+      'OAuth 2.0 Token (Aplikasi Eksternal)',
+      'Layanan penukaran token standar RFC 6749 untuk aplikasi desa / OPD',
+    )
+    .addTag(
+      'Manajemen Registrasi Aplikasi Eksternal',
+      'Pendaftaran aplikasi pihak ketiga, IP Whitelist, dan otorisasi desa',
+    )
+    .build();
+
+  const applainCustomOptions = {
+    customSiteTitle: 'API Layanan Aplikasi Lain & OPD - Konsel',
+    customCss: `
+      .swagger-ui .topbar {
+        background-color: #0f172a;
+        border-bottom: 3px solid #8b5cf6;
+        padding: 12px 0;
+      }
+      .swagger-ui .topbar-wrapper a svg,
+      .swagger-ui .topbar-wrapper a span {
+        display: none !important;
+      }
+      .swagger-ui .topbar-wrapper a::after {
+        content: '🌐 API Layanan Eksternal & OPD - Konawe Selatan';
+        color: #ffffff;
+        font-size: 1.15rem;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+      }
+    `,
+  };
+
+  const applainDocument = SwaggerModule.createDocument(
+    app,
+    applainSwaggerConfig,
+    {
+      include: [ApplicationModule, AuthModule],
+    },
+  );
+  SwaggerModule.setup('docs/applain', app, applainDocument, applainCustomOptions);
+  SwaggerModule.setup('api-docs/applain', app, applainDocument, applainCustomOptions);
+
+  // =========================================================================
+  // 3. DOKUMENTASI SWAGGER: PORTAL UTAMA GATEWAY (/docs)
+  // =========================================================================
+  const mainSwaggerConfig = new DocumentBuilder()
+    .setTitle('API Gateway Konsel - Portal Utama')
+    .setDescription(
+      'Portal utama dokumentasi interaktif OpenAPI / Swagger untuk seluruh layanan API Gateway Kabupaten Konawe Selatan. Gunakan rute terpisah /docs/siskeudes untuk modul SISKEUDES dan /docs/applain untuk modul aplikasi eksternal/OPD.',
     )
     .setVersion('1.0.0')
     .addBearerAuth(
@@ -63,23 +189,21 @@ async function bootstrap() {
       'Layanan data referensi SQL Server (Kabupaten, Kota, dll)',
     )
     .build();
-  const customOptions = {
-    customSiteTitle: 'API Gateway Konsel - Dokumentasi API',
+
+  const mainCustomOptions = {
+    customSiteTitle: 'API Gateway Konsel - Portal Utama Dokumentasi',
     customCss: `
-      /* Warna background bar header */
       .swagger-ui .topbar {
         background-color: #0f172a;
-        border-bottom: 2px solid #2563eb;
+        border-bottom: 3px solid #2563eb;
         padding: 12px 0;
       }
-      /* Sembunyikan logo Swagger bawaan */
       .swagger-ui .topbar-wrapper a svg,
       .swagger-ui .topbar-wrapper a span {
         display: none !important;
       }
-      /* Tampilkan teks judul / branding Anda */
       .swagger-ui .topbar-wrapper a::after {
-        content: '🏛️ API Konawe Selatan';
+        content: '🏛️ Portal API Gateway Kabupaten Konawe Selatan';
         color: #ffffff;
         font-size: 1.15rem;
         font-weight: 700;
@@ -87,16 +211,16 @@ async function bootstrap() {
       }
     `,
   };
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document, customOptions);
-  SwaggerModule.setup('api-docs', app, document, customOptions);
+
+  const mainDocument = SwaggerModule.createDocument(app, mainSwaggerConfig);
+  SwaggerModule.setup('docs', app, mainDocument, mainCustomOptions);
+  SwaggerModule.setup('api-docs', app, mainDocument, mainCustomOptions);
 
   const port = process.env.PORT ?? 3000;
   await app.listen(port);
   logger.log(`API Gateway siap berjalan di: http://localhost:${port}`);
-  logger.log(`Swagger UI Dokumentasi: http://localhost:${port}/docs`);
-  logger.log(`Info Gateway: http://localhost:${port}/`);
-  // logger.log(`Health & DB Check: http://localhost:${port}/health`);
-  // logger.log(`Ref Kab/Kota API: http://localhost:${port}/api/ref-kab-kota`);
+  logger.log(`Swagger Portal Utama   : http://localhost:${port}/docs`);
+  logger.log(`Swagger Khusus SISKEUDES: http://localhost:${port}/docs/siskeudes`);
+  logger.log(`Swagger Aplikasi Lain  : http://localhost:${port}/docs/applain`);
 }
 await bootstrap();

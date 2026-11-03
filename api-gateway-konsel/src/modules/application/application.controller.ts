@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -20,8 +21,8 @@ import { Roles } from '../../common/decorators/require-permissions.decorator.js'
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { ApplicationService } from './application.service.js';
-import { AddIpWhitelistDto } from './dto/add-ip.dto.js';
-import { AddVillageAccessDto, UpdateVillageAccessDto } from './dto/add-village.dto.js';
+import { AddIpWhitelistDto, UpdateIpWhitelistDto } from './dto/add-ip.dto.js';
+import { UpdateVillageAccessDto } from './dto/add-village.dto.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
 import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
@@ -29,7 +30,7 @@ import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
 @ApiTags('Manajemen Registrasi Aplikasi Eksternal')
 @Controller('api/v1/applications')
 export class ApplicationController {
-  constructor(private readonly appService: ApplicationService) {}
+  constructor(private readonly appService: ApplicationService) { }
 
   @Post()
   @ApiOperation({
@@ -105,19 +106,35 @@ export class ApplicationController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SUPER_ADMIN', 'ADMIN_OPD')
-  @Post(':id/villages')
+  @Put(':id/whitelists/:ipId')
   @ApiBearerAuth('JWT-Auth')
   @ApiOperation({
-    summary: 'Tambahkan otorisasi kode desa ke aplikasi',
-    description:
-      'Menambahkan hak akses data desa. Format kode desa dengan atau tanpa titik akan dinormalisasi secara otomatis.',
+    summary: 'Perbarui/edit alamat IP whitelist aplikasi',
   })
   @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
-  async addVillageAccess(
+  @ApiParam({ name: 'ipId', description: 'ID IP Whitelist' })
+  async updateIpWhitelist(
     @Param('id') id: string,
-    @Body() dto: AddVillageAccessDto,
+    @Param('ipId', ParseIntPipe) ipId: number,
+    @Body() dto: UpdateIpWhitelistDto,
   ) {
-    return this.appService.addVillageAccess(id, dto);
+    return this.appService.updateIpWhitelist(id, ipId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN_OPD')
+  @Delete(':id/whitelists/:ipId')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Hapus satu alamat IP dari whitelist aplikasi',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  @ApiParam({ name: 'ipId', description: 'ID IP Whitelist' })
+  async deleteIpWhitelist(
+    @Param('id') id: string,
+    @Param('ipId', ParseIntPipe) ipId: number,
+  ) {
+    return this.appService.deleteIpWhitelist(id, ipId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

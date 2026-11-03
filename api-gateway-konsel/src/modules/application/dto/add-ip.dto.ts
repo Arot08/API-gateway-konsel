@@ -19,3 +19,5 @@ export class AddIpWhitelistDto {
   description?: string;
 }
 
+export class UpdateIpWhitelistDto extends AddIpWhitelistDto {}
+

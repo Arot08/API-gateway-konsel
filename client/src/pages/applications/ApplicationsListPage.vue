@@ -15,6 +15,7 @@ import {
   type ClientApplication,
   type CreateApplicationPayload,
   type RegisterAppResponseData,
+  type GatewayApiDefinition,
   GATEWAY_API_CATALOG,
 } from '@/types/application.types';
 import { Search, Plus, Eye, RefreshCw, Copy, Check, AlertTriangle } from 'lucide-vue-next';
@@ -55,6 +56,9 @@ const showSecretModal = ref(false);
 const registeredResult = ref<RegisterAppResponseData | null>(null);
 const copiedSecret = ref(false);
 
+// Katalog Hak Akses API Gateway (Sinkron langsung dari Swagger)
+const apiCatalog = ref<GatewayApiDefinition[]>(GATEWAY_API_CATALOG);
+
 const columns: TableColumn[] = [
   { key: 'appName', label: 'Nama Aplikasi' },
   { key: 'organization', label: 'Instansi / Desa' },
@@ -68,8 +72,14 @@ async function loadApplications() {
   loading.value = true;
   error.value = null;
   try {
-    const res = await applicationsService.getApplications();
+    const [res, catalog] = await Promise.all([
+      applicationsService.getApplications(),
+      applicationsService.getApiCatalogFromSwagger(),
+    ]);
     applications.value = res.data || [];
+    if (catalog && catalog.length > 0) {
+      apiCatalog.value = catalog;
+    }
   } catch (err: any) {
     error.value = err?.message || 'Gagal memuat daftar aplikasi dari server.';
   } finally {
@@ -347,7 +357,7 @@ onMounted(() => {
           </label>
           <div class="space-y-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200 max-h-48 overflow-y-auto">
             <label
-              v-for="api in GATEWAY_API_CATALOG"
+              v-for="api in apiCatalog"
               :key="api.id"
               class="flex items-start gap-2.5 p-2 rounded-lg border transition-all cursor-pointer select-none"
               :class="

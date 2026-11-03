@@ -23,14 +23,13 @@ import {
   KecamatanListResponseDto,
   KecamatanQueryDto,
 } from './dto/kecamatan.dto.js';
-import { DesaListResponseDto } from './dto/desa.dto.js';
 import { ReferensiService } from './referensi.service.js';
 
 @ApiTags('Master Wilayah (Kecamatan & Desa)')
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, ScopesGuard)
 @RequireScopes('siskeudes:wilayah:read')
-@Controller('api/kecamatan')
+@Controller('siskeudes/api/v1/kecamatan')
 export class KecamatanController {
   constructor(private readonly referensiService: ReferensiService) {}
 
@@ -127,46 +126,6 @@ export class KecamatanController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil detail kecamatan dari SQL Server',
-          error: error instanceof Error ? error.message : String(error),
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
-  /**
-   * Endpoint GET: Mengambil daftar desa pada satu kecamatan tertentu
-   */
-  @Get(':kdKec/desa')
-  @ApiOperation({
-    summary: 'Mendapatkan daftar desa khusus pada kecamatan tertentu',
-    description:
-      'Mengambil seluruh desa yang bernaung di bawah kode kecamatan yang ditentukan.',
-  })
-  @ApiParam({
-    name: 'kdKec',
-    description: 'Kode Kecamatan (2 digit)',
-    example: '01',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Daftar desa pada kecamatan berhasil diambil',
-    type: DesaListResponseDto,
-  })
-  async getDesaByKecamatan(@Param('kdKec') kdKec: string) {
-    try {
-      const data = await this.referensiService.getDesa({ kd_kec: kdKec });
-      return {
-        statusCode: HttpStatus.OK,
-        message: `Daftar desa untuk kecamatan '${kdKec}' berhasil diambil`,
-        total: data.length,
-        data,
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: 'Gagal mengambil data desa per kecamatan dari SQL Server',
           error: error instanceof Error ? error.message : String(error),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,

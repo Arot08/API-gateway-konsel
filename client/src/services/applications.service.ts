@@ -4,7 +4,9 @@ import type {
   CreateApplicationPayload,
   RegisterAppResponseData,
   ClientAppIp,
+  GatewayApiDefinition,
 } from '@/types/application.types';
+import { GATEWAY_API_CATALOG } from '@/types/application.types';
 import type { ApiResponse } from '@/types/api.types';
 
 export const applicationsService = {
@@ -77,19 +79,35 @@ export const applicationsService = {
   },
 
   /**
-   * Menambahkan otorisasi satu atau banyak kode desa ke aplikasi
-   * Endpoint: POST /api/v1/applications/:id/villages
+   * Mengedit/memperbarui alamat IP whitelist aplikasi
+   * Endpoint: PUT /api/v1/applications/:id/whitelists/:ipId
    */
-  async addVillageAccess(
+  async updateIpWhitelist(
     id: string,
-    villageCodes: string[] | string,
-  ): Promise<ApiResponse<any>> {
-    const list = Array.isArray(villageCodes) ? villageCodes : [villageCodes];
-    const response = await apiClient.post<ApiResponse<any>>(
-      `/api/v1/applications/${encodeURIComponent(id)}/villages`,
+    ipId: number,
+    ipAddress: string,
+    description?: string,
+  ): Promise<ApiResponse<ClientAppIp>> {
+    const response = await apiClient.put<ApiResponse<ClientAppIp>>(
+      `/api/v1/applications/${encodeURIComponent(id)}/whitelists/${encodeURIComponent(String(ipId))}`,
       {
-        villageCodes: list.map((v) => v.trim()).filter(Boolean),
+        ipAddress: ipAddress.trim(),
+        description: description?.trim() || '',
       },
+    );
+    return response.data;
+  },
+
+  /**
+   * Menghapus satu alamat IP dari whitelist aplikasi
+   * Endpoint: DELETE /api/v1/applications/:id/whitelists/:ipId
+   */
+  async deleteIpWhitelist(
+    id: string,
+    ipId: number,
+  ): Promise<ApiResponse<any>> {
+    const response = await apiClient.delete<ApiResponse<any>>(
+      `/api/v1/applications/${encodeURIComponent(id)}/whitelists/${encodeURIComponent(String(ipId))}`,
     );
     return response.data;
   },
@@ -138,6 +156,81 @@ export const applicationsService = {
       { scopes },
     );
     return response.data;
+  },
+
+  /**
+   * Mengambil katalog API Gateway langsung dari spesifikasi OpenAPI Swagger (/docs/siskeudes-json)
+   */
+  async getApiCatalogFromSwagger(): Promise<GatewayApiDefinition[]> {
+    try {
+      const response = await apiClient.get<any>('/docs/siskeudes-json');
+      const openapi = response.data;
+      if (!openapi || !openapi.paths) {
+        return GATEWAY_API_CATALOG;
+      }
+
+      const catalog: GatewayApiDefinition[] = [];
+
+      for (const [path, methods] of Object.entries<any>(openapi.paths)) {
+        for (const [method, operation] of Object.entries<any>(methods)) {
+          const lowerMethod = method.toLowerCase();
+          if (['get', 'post', 'put', 'patch', 'delete'].includes(lowerMethod)) {
+            const httpMethod = method.toUpperCase();
+            const id = `swagger-${lowerMethod}-${path.replace(/[^a-zA-Z0-9]/g, '-')}`;
+
+            // 1. Ekstraksi scope dari x-scopes OpenAPI extension atau security requirements
+            let scope = '';
+            if (Array.isArray(operation['x-scopes']) && operation['x-scopes'].length > 0) {
+              scope = String(operation['x-scopes'][0]);
+            } else if (Array.isArray(operation.security)) {
+              for (const sec of operation.security) {
+                if (sec && typeof sec === 'object') {
+                  const secValues = sec['JWT-Auth'] || Object.values(sec)[0];
+                  if (Array.isArray(secValues) && secValues.length > 0) {
+                    scope = String(secValues[0]);
+                    break;
+                  }
+                }
+              }
+            }
+
+            // Fallback scope jika belum diannotasi secara eksplisit
+            if (!scope) {
+              if (path.includes('/kecamatan') || path.includes('/desa')) {
+                scope = 'siskeudes:wilayah:read';
+              } else if (path.includes('/ref-kab-kota') || path.includes('/referensi')) {
+                scope = 'siskeudes:referensi:read';
+              } else {
+                scope = 'siskeudes:general:read';
+              }
+            }
+
+            const category =
+              Array.isArray(operation.tags) && operation.tags.length > 0
+                ? String(operation.tags[0])
+                : 'Master Wilayah (SISKEUDES)';
+
+            const name = operation.summary || `${httpMethod} ${path}`;
+            const description = operation.description || operation.summary || `Layanan integrasi ${path}`;
+
+            catalog.push({
+              id,
+              name,
+              method: httpMethod as 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+              path,
+              scope,
+              category,
+              description,
+            });
+          }
+        }
+      }
+
+      return catalog.length > 0 ? catalog : GATEWAY_API_CATALOG;
+    } catch (error) {
+      console.warn('Gagal memuat katalog Swagger, menggunakan fallback lokal:', error);
+      return GATEWAY_API_CATALOG;
+    }
   },
 };
 

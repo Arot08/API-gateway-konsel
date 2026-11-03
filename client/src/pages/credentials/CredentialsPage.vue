@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import BaseCard from '@/components/common/BaseCard.vue';
@@ -9,7 +9,14 @@ import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import applicationsService from '@/services/applications.service';
 import { useNotificationStore } from '@/stores/notification.store';
 import type { ClientApplication } from '@/types/application.types';
-import { AlertTriangle, RefreshCw, Eye, Copy, Check } from 'lucide-vue-next';
+import {
+  AlertTriangle,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  Copy,
+  Check,
+} from 'lucide-vue-next';
 
 const router = useRouter();
 const notification = useNotificationStore();
@@ -18,15 +25,27 @@ const applications = ref<ClientApplication[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const copiedClientId = ref<string | null>(null);
+const copiedSecret = ref<string | null>(null);
+
+// State toggle show/hide secret
+const revealedSecrets = ref<Set<string>>(new Set());
+
+const isAllRevealed = computed(() => {
+  return applications.value.length > 0 && revealedSecrets.value.size === applications.value.length;
+});
 
 const columns: TableColumn[] = [
   { key: 'appName', label: 'Nama Aplikasi' },
   { key: 'clientId', label: 'Client ID', width: '220px' },
-  { key: 'secretPrefix', label: 'Secret Prefix', width: '150px' },
+  { key: 'clientSecret', label: 'Client Secret', width: '250px' },
   { key: 'scopes', label: 'Scopes Terdaftar' },
   { key: 'status', label: 'Status', width: '130px' },
   { key: 'actions', label: 'Aksi', width: '110px' },
 ];
+
+function getSecretValue(item: any): string {
+  return item.clientSecret || item.secretPrefix || '';
+}
 
 async function loadCredentials() {
   loading.value = true;
@@ -48,6 +67,38 @@ function copyClientId(clientId: string) {
   setTimeout(() => {
     copiedClientId.value = null;
   }, 2000);
+}
+
+function copySecret(item: any) {
+  const secret = getSecretValue(item);
+  navigator.clipboard.writeText(secret);
+  copiedSecret.value = item.id;
+  notification.success('Tersalin ke Clipboard', 'Client Secret utuh telah disalin.');
+  setTimeout(() => {
+    copiedSecret.value = null;
+  }, 2000);
+}
+
+function toggleSecretVisibility(appId: string) {
+  const next = new Set(revealedSecrets.value);
+  if (next.has(appId)) {
+    next.delete(appId);
+  } else {
+    next.add(appId);
+  }
+  revealedSecrets.value = next;
+}
+
+function toggleAllSecrets() {
+  if (isAllRevealed.value) {
+    revealedSecrets.value = new Set();
+  } else {
+    revealedSecrets.value = new Set(applications.value.map((a) => a.id));
+  }
+}
+
+function isSecretRevealed(appId: string): boolean {
+  return revealedSecrets.value.has(appId);
 }
 
 onMounted(() => {
@@ -73,7 +124,24 @@ onMounted(() => {
           </p>
         </div>
 
-        <div>
+        <div class="flex items-center gap-2">
+          <BaseButton
+            v-if="applications.length > 0"
+            variant="outline"
+            size="sm"
+            @click="toggleAllSecrets"
+          >
+            <EyeOff
+              v-if="isAllRevealed"
+              class="w-3.5 h-3.5 text-slate-600"
+            />
+            <Eye
+              v-else
+              class="w-3.5 h-3.5 text-slate-600"
+            />
+            {{ isAllRevealed ? 'Sembunyikan Semua Secret' : 'Tampilkan Semua Secret' }}
+          </BaseButton>
+
           <BaseButton
             variant="outline"
             size="sm"
@@ -94,7 +162,7 @@ onMounted(() => {
             Standar Keamanan Rahasia Kredensial:
           </p>
           <p class="leading-relaxed">
-            Client Secret hanya di-hash menggunakan Bcrypt pada database backend dan <strong>tidak pernah disimpan sebagai teks biasa</strong>. Secret hanya ditampilkan satu kali saat registrasi awal aplikasi. Jangan membagikan Client Secret melalui saluran tidak terenkripsi.
+            Client Secret tersimpan di database dan dapat dilihat oleh Super Admin melalui tombol toggle mata. Jangan membagikan Client Secret melalui saluran publik yang tidak terenkripsi.
           </p>
         </div>
       </div>
@@ -150,16 +218,18 @@ onMounted(() => {
           :items="applications"
           :loading="loading"
           :error="error"
+          :page-size="10"
           empty-title="Belum Ada Kredensial"
           empty-description="Aplikasi terdaftar dengan kredensial akan muncul di sini."
           @retry="loadCredentials"
         >
+          <!-- Cell: Client ID -->
           <template #cell(clientId)="{ value }">
-            <div class="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded font-mono text-xs">
+            <div class="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded font-mono text-xs border border-slate-200/80">
               <span class="font-semibold text-slate-900">{{ value }}</span>
               <button
                 type="button"
-                class="text-slate-400 hover:text-blue-600 transition-colors"
+                class="text-slate-400 hover:text-blue-600 transition-colors cursor-pointer p-0.5 rounded hover:bg-slate-200/50"
                 title="Salin Client ID"
                 @click.stop="copyClientId(value)"
               >
@@ -175,12 +245,61 @@ onMounted(() => {
             </div>
           </template>
 
-          <template #cell(secretPrefix)="{ value }">
-            <span class="font-mono text-xs text-slate-600">
-              {{ value }}••••••••
-            </span>
+          <!-- Cell: Client Secret (dengan Toggle Mata & Tombol Salin) -->
+          <template #cell(clientSecret)="{ item }">
+            <div class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2 py-1 rounded font-mono text-xs max-w-full">
+              <!-- Masked atau Tampil Utuh Keseluruhan -->
+              <span
+                :class="[
+                  'transition-all duration-150 truncate max-w-[170px]',
+                  isSecretRevealed(item.id)
+                    ? 'font-bold text-slate-800'
+                    : 'text-slate-400 tracking-wider select-none'
+                ]"
+                :title="isSecretRevealed(item.id) ? getSecretValue(item) : 'Secret disamarkan'"
+              >
+                {{ isSecretRevealed(item.id) ? getSecretValue(item) : '••••••••••••••••••••••••' }}
+              </span>
+
+              <div class="flex items-center gap-1 ml-auto border-l border-slate-200 pl-1.5 shrink-0">
+                <!-- Toggle Visibility Button -->
+                <button
+                  type="button"
+                  class="text-slate-400 hover:text-slate-700 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                  :title="isSecretRevealed(item.id) ? 'Sembunyikan Secret' : 'Tampilkan Secret Utuh'"
+                  @click.stop="toggleSecretVisibility(item.id)"
+                >
+                  <EyeOff
+                    v-if="isSecretRevealed(item.id)"
+                    class="w-3.5 h-3.5 text-slate-600"
+                  />
+                  <Eye
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </button>
+
+                <!-- Copy Secret Button -->
+                <button
+                  type="button"
+                  class="text-slate-400 hover:text-blue-600 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                  title="Salin Client Secret Utuh"
+                  @click.stop="copySecret(item)"
+                >
+                  <Check
+                    v-if="copiedSecret === item.id"
+                    class="w-3.5 h-3.5 text-emerald-600"
+                  />
+                  <Copy
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </button>
+              </div>
+            </div>
           </template>
 
+          <!-- Cell: Scopes -->
           <template #cell(scopes)="{ item }">
             <div
               v-if="item.scopes && item.scopes.length > 0"
@@ -200,6 +319,7 @@ onMounted(() => {
             >-</span>
           </template>
 
+          <!-- Cell: Status -->
           <template #cell(status)="{ value }">
             <BaseBadge
               :variant="value"
@@ -209,6 +329,7 @@ onMounted(() => {
             </BaseBadge>
           </template>
 
+          <!-- Cell: Aksi (Detail) -->
           <template #cell(actions)="{ item }">
             <BaseButton
               variant="outline"

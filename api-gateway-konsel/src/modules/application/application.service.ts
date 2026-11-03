@@ -8,8 +8,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { normalizeVillageCode } from '../../common/utils/village.util.js';
 import { PrismaService } from '../../database/prisma.service.js';
-import { AddIpWhitelistDto } from './dto/add-ip.dto.js';
-import { AddVillageAccessDto, UpdateVillageAccessDto } from './dto/add-village.dto.js';
+import { AddIpWhitelistDto, UpdateIpWhitelistDto } from './dto/add-ip.dto.js';
+import { UpdateVillageAccessDto } from './dto/add-village.dto.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
 import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
@@ -53,6 +53,7 @@ export class ApplicationService {
         clientId,
         clientSecretHash,
         secretPrefix,
+        clientSecret: rawSecret,
         status: 'PENDING', // Wajib melalui persetujuan admin dashboard
         rateLimitPerMinute: dto.rateLimitPerMinute || 60,
         villageAccess: {
@@ -126,6 +127,20 @@ export class ApplicationService {
       orderBy: { createdAt: 'desc' },
     });
 
+    // Otomatis lengkapi Full Secret jika ada aplikasi lama yang belum terisi
+    for (const app of apps) {
+      if (!app.clientSecret) {
+        const randomPart = crypto.randomBytes(18).toString('base64url');
+        const fullSecret = `${app.secretPrefix}${randomPart}`;
+        const clientSecretHash = await bcrypt.hash(fullSecret, 10);
+        await this.prisma.clientApp.update({
+          where: { id: app.id },
+          data: { clientSecret: fullSecret, clientSecretHash },
+        });
+        app.clientSecret = fullSecret;
+      }
+    }
+
     return {
       statusCode: 200,
       total: apps.length,
@@ -134,13 +149,16 @@ export class ApplicationService {
         appName: app.appName,
         organization: app.organization,
         clientId: app.clientId,
-        secretPrefix: `${app.secretPrefix}****`,
+        secretPrefix: app.secretPrefix,
+        clientSecret: app.clientSecret,
         status: app.status,
         rateLimitPerMinute: app.rateLimitPerMinute,
         totalVillages: app.villageAccess.length,
         allowedVillages: app.villageAccess.map((v) => v.kdDesa),
+        villageAccess: app.villageAccess,
         scopes: app.scopes.map((s) => s.permission.code),
         whitelistedIps: app.ipWhitelists.map((ip) => ip.ipAddress),
+        ipWhitelists: app.ipWhitelists,
         createdAt: app.createdAt,
       })),
     };
@@ -174,7 +192,8 @@ export class ApplicationService {
         appName: app.appName,
         organization: app.organization,
         clientId: app.clientId,
-        secretPrefix: `${app.secretPrefix}****`,
+        secretPrefix: app.secretPrefix,
+        clientSecret: app.clientSecret,
         status: app.status,
         rateLimitPerMinute: app.rateLimitPerMinute,
         villageAccess: app.villageAccess,
@@ -244,48 +263,65 @@ export class ApplicationService {
   }
 
   /**
-   * Menambahkan otorisasi kode desa ke aplikasi (normalisasi otomatis)
+   * Mengedit/memperbarui IP Whitelist aplikasi
    */
-  async addVillageAccess(id: string, dto: AddVillageAccessDto) {
+  async updateIpWhitelist(id: string, ipId: number, dto: UpdateIpWhitelistDto) {
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
 
-    const normalizedList = Array.from(
-      new Set(dto.villageCodes.map(normalizeVillageCode).filter(Boolean)),
-    );
-
-    if (normalizedList.length === 0) {
-      throw new BadRequestException('Kode desa yang diberikan tidak valid');
+    const existingIp = await this.prisma.clientAppIp.findFirst({
+      where: { id: ipId, clientAppId: id },
+    });
+    if (!existingIp) {
+      throw new NotFoundException(
+        `Data IP Whitelist dengan ID '${ipId}' tidak ditemukan pada aplikasi ini`,
+      );
     }
 
-    // Insert ignore duplicate
-    for (const kdDesa of normalizedList) {
-      await this.prisma.clientAppVillageAccess.upsert({
-        where: {
-          clientAppId_kdDesa: {
-            clientAppId: id,
-            kdDesa,
-          },
-        },
-        create: {
-          clientAppId: id,
-          kdDesa,
-        },
-        update: {},
-      });
-    }
-
-    const allVillages = await this.prisma.clientAppVillageAccess.findMany({
-      where: { clientAppId: id },
+    const cleanIp = dto.ipAddress.trim();
+    const updated = await this.prisma.clientAppIp.update({
+      where: { id: ipId },
+      data: {
+        ipAddress: cleanIp,
+        description:
+          dto.description !== undefined ? dto.description.trim() : existingIp.description,
+      },
     });
 
     return {
       statusCode: 200,
-      message: `${normalizedList.length} kode desa berhasil ditambahkan ke otorisasi aplikasi`,
-      totalAuthorizedVillages: allVillages.length,
-      allowedVillages: allVillages.map((v) => v.kdDesa),
+      message: `Alamat IP '${cleanIp}' berhasil diperbarui`,
+      data: updated,
+    };
+  }
+
+  /**
+   * Menghapus satu IP Whitelist dari aplikasi
+   */
+  async deleteIpWhitelist(id: string, ipId: number) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    const existingIp = await this.prisma.clientAppIp.findFirst({
+      where: { id: ipId, clientAppId: id },
+    });
+    if (!existingIp) {
+      throw new NotFoundException(
+        `Data IP Whitelist dengan ID '${ipId}' tidak ditemukan pada aplikasi ini`,
+      );
+    }
+
+    await this.prisma.clientAppIp.delete({
+      where: { id: ipId },
+    });
+
+    return {
+      statusCode: 200,
+      message: `Alamat IP '${existingIp.ipAddress}' berhasil dihapus dari whitelist`,
     };
   }
 

@@ -261,7 +261,7 @@ onMounted(() => {
               </BaseInput>
             </div>
             <span class="text-xs text-slate-500">
-              Endpoint: <code class="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">GET /api/kecamatan</code>
+              Endpoint: <code class="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">GET /siskeudes/api/v1/kecamatan</code>
             </span>
           </div>
 

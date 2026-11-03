@@ -18,6 +18,7 @@ import {
   ApiQuery,
   ApiResponse,
   ApiTags,
+  ApiExcludeController,
 } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/require-permissions.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
@@ -28,14 +29,14 @@ import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserService } from './user.service.js';
-
+@ApiExcludeController()
 @ApiTags('Manajemen Pengguna & Peran Dashboard')
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('SUPER_ADMIN')
 @Controller('api/v1')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(private readonly userService: UserService) { }
 
   // -------------------------------------------------------------
   // PENGGUNA (USERS)

@@ -6,6 +6,7 @@ import { AppModule } from './app.module.js';
 import { ReferensiModule } from './referensi/referensi.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ApplicationModule } from './modules/application/application.module.js';
+import { UserModule } from './modules/user/user.module.js';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -154,7 +155,7 @@ async function bootstrap() {
   const mainSwaggerConfig = new DocumentBuilder()
     .setTitle('API Gateway Konsel - Portal Utama')
     .setDescription(
-      'Portal utama dokumentasi interaktif OpenAPI / Swagger untuk seluruh layanan API Gateway Kabupaten Konawe Selatan. Gunakan rute terpisah /docs/siskeudes untuk modul SISKEUDES dan /docs/applain untuk modul aplikasi eksternal/OPD.',
+      'Portal utama dokumentasi interaktif OpenAPI / Swagger untuk layanan API Gateway Kabupaten Konawe Selatan (Autentikasi, OAuth 2.0, Manajemen Aplikasi, dan Pengguna). Khusus endpoint integrasi SISKEUDES dipisahkan di: /docs/siskeudes.',
     )
     .setVersion('1.0.0')
     .addBearerAuth(
@@ -184,14 +185,6 @@ async function bootstrap() {
       'Manajemen Pengguna & Peran Dashboard',
       'Layanan manajemen akun pengguna, penetapan peran, dan hak akses menu client',
     )
-    .addTag(
-      'Master Wilayah (Kecamatan & Desa)',
-      'Layanan data master Kecamatan dan Desa Kabupaten Konawe Selatan (Database 2025)',
-    )
-    .addTag(
-      'Referensi Wilayah',
-      'Layanan data referensi SQL Server (Kabupaten, Kota, dll)',
-    )
     .build();
 
   const mainCustomOptions = {
@@ -216,7 +209,13 @@ async function bootstrap() {
     `,
   };
 
-  const mainDocument = SwaggerModule.createDocument(app, mainSwaggerConfig);
+  const mainDocument = SwaggerModule.createDocument(
+    app,
+    mainSwaggerConfig,
+    {
+      include: [AppModule, AuthModule, ApplicationModule, UserModule],
+    },
+  );
   SwaggerModule.setup('docs', app, mainDocument, mainCustomOptions);
   SwaggerModule.setup('api-docs', app, mainDocument, mainCustomOptions);
 

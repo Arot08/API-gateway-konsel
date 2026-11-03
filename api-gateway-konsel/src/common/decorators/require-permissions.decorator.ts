@@ -1,4 +1,5 @@
-import { SetMetadata } from '@nestjs/common';
+import { applyDecorators, SetMetadata } from '@nestjs/common';
+import { ApiExtension, ApiSecurity } from '@nestjs/swagger';
 
 export const PERMISSIONS_KEY = 'permissions';
 export const RequirePermissions = (...permissions: string[]) =>
@@ -6,7 +7,11 @@ export const RequirePermissions = (...permissions: string[]) =>
 
 export const SCOPES_KEY = 'scopes';
 export const RequireScopes = (...scopes: string[]) =>
-  SetMetadata(SCOPES_KEY, scopes);
+  applyDecorators(
+    SetMetadata(SCOPES_KEY, scopes),
+    ApiExtension('x-scopes', scopes),
+    ApiSecurity('JWT-Auth', scopes),
+  );
 
 export const ROLES_KEY = 'roles';
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);

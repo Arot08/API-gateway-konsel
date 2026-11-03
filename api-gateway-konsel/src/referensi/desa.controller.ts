@@ -15,6 +15,7 @@ import {
   ApiParam,
   ApiResponse,
   ApiTags,
+  ApiExcludeController,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { RequireScopes } from '../common/decorators/require-permissions.decorator.js';
@@ -34,11 +35,11 @@ import { ReferensiService } from './referensi.service.js';
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, ScopesGuard, VillageAccessGuard)
 @RequireScopes('siskeudes:wilayah:read')
-@Controller('api/desa')
+@Controller('siskeudes/api/v1/desa')
 export class DesaController {
   private readonly logger = new Logger(DesaController.name);
 
-  constructor(private readonly referensiService: ReferensiService) {}
+  constructor(private readonly referensiService: ReferensiService) { }
 
   /**
    * Endpoint GET: Mengambil daftar seluruh desa di Konawe Selatan

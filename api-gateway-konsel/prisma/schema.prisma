@@ -103,6 +103,7 @@ model ClientApp {
   clientId           String    @unique @map("client_id")
   clientSecretHash   String    @map("client_secret_hash")
   secretPrefix       String    @map("secret_prefix")
+  clientSecret       String?   @map("client_secret")
   status             String    @default("PENDING") @map("status") // PENDING, APPROVED, REJECTED, SUSPENDED
   rateLimitPerMinute Int       @default(60) @map("rate_limit_per_minute")
   expiresAt          DateTime? @map("expires_at")

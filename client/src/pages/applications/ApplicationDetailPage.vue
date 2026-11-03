@@ -17,6 +17,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
 import {
   type ClientApplication,
+  type GatewayApiDefinition,
   GATEWAY_API_CATALOG,
 } from '@/types/application.types';
 import {
@@ -33,6 +34,7 @@ import {
   Square,
   SlidersHorizontal,
   Trash2,
+  Pencil,
   Search,
   X,
 } from 'lucide-vue-next';
@@ -59,6 +61,63 @@ const newIp = ref('');
 const newIpDesc = ref('');
 const ipSubmitting = ref(false);
 const ipError = ref<string | null>(null);
+
+// Edit IP Whitelist Modal
+const showEditIpModal = ref(false);
+const editingIpId = ref<number | null>(null);
+const editingIpAddress = ref('');
+const editingIpDesc = ref('');
+const editIpSubmitting = ref(false);
+const editIpError = ref<string | null>(null);
+
+function openEditIpModal(ip: { id: number; ipAddress: string; description: string | null }) {
+  editingIpId.value = ip.id;
+  editingIpAddress.value = ip.ipAddress;
+  editingIpDesc.value = ip.description || '';
+  editIpError.value = null;
+  showEditIpModal.value = true;
+}
+
+async function handleEditIpSubmit() {
+  if (!editingIpId.value) return;
+  const ip = editingIpAddress.value.trim();
+  editIpError.value = null;
+
+  if (!isValidIp(ip)) {
+    editIpError.value = 'Format IP tidak valid. Gunakan format IPv4 (contoh: 192.168.1.1) atau IPv6 (::1).';
+    return;
+  }
+
+  editIpSubmitting.value = true;
+  try {
+    await applicationsService.updateIpWhitelist(
+      appId,
+      editingIpId.value,
+      ip,
+      editingIpDesc.value.trim(),
+    );
+    notification.success('IP Berhasil Diperbarui', `Alamat IP ${ip} telah diperbarui.`);
+    showEditIpModal.value = false;
+    await loadDetail();
+  } catch (err: any) {
+    editIpError.value = err?.message || 'Gagal memperbarui IP Whitelist.';
+  } finally {
+    editIpSubmitting.value = false;
+  }
+}
+
+async function handleDeleteIp(ipId: number, ipAddress: string) {
+  if (!confirm(`Apakah Anda yakin ingin menghapus alamat IP '${ipAddress}' dari whitelist?`)) {
+    return;
+  }
+  try {
+    await applicationsService.deleteIpWhitelist(appId, ipId);
+    notification.success('IP Dihapus', `Alamat IP '${ipAddress}' berhasil dihapus dari whitelist.`);
+    await loadDetail();
+  } catch (err: any) {
+    notification.error('Gagal Hapus IP', err?.message || 'Gagal menghapus IP whitelist.');
+  }
+}
 
 // Village Access Modal (Add & Edit)
 const showVillageModal = ref(false);
@@ -91,6 +150,9 @@ const showScopesModal = ref(false);
 const selectedScopes = ref<string[]>([]);
 const scopesSubmitting = ref(false);
 
+// Katalog Hak Akses API Gateway (Sinkron otomatis dari Swagger OpenAPI)
+const apiCatalog = ref<GatewayApiDefinition[]>(GATEWAY_API_CATALOG);
+
 function openScopesModal() {
   if (app.value?.scopes) {
     selectedScopes.value = app.value.scopes
@@ -105,7 +167,7 @@ function openScopesModal() {
 }
 
 function selectAllScopes() {
-  const allScopes = Array.from(new Set(GATEWAY_API_CATALOG.map((api) => api.scope)));
+  const allScopes = Array.from(new Set(apiCatalog.value.map((api) => api.scope)));
   selectedScopes.value = allScopes;
 }
 
@@ -135,8 +197,14 @@ async function loadDetail() {
   loading.value = true;
   error.value = null;
   try {
-    const res = await applicationsService.getApplicationById(appId);
+    const [res, catalog] = await Promise.all([
+      applicationsService.getApplicationById(appId),
+      applicationsService.getApiCatalogFromSwagger(),
+    ]);
     app.value = res.data;
+    if (catalog && catalog.length > 0) {
+      apiCatalog.value = catalog;
+    }
   } catch (err: any) {
     error.value = err?.message || 'Gagal memuat detail aplikasi.';
   } finally {
@@ -460,7 +528,7 @@ onMounted(async () => {
                   Prefix Secret Tersimpan
                 </dt>
                 <dd class="text-slate-700 font-mono">
-                  {{ app.secretPrefix }}••••••••
+                  {{ app.secretPrefix }}
                 </dd>
               </div>
               <div class="py-2.5 flex justify-between">
@@ -505,7 +573,7 @@ onMounted(async () => {
                 class="space-y-2"
               >
                 <div
-                  v-for="api in GATEWAY_API_CATALOG.filter((item) => app?.scopes?.some((s: any) => (typeof s === 'string' ? s === item.scope : s.permission?.code === item.scope)))"
+                  v-for="api in apiCatalog.filter((item) => app?.scopes?.some((s: any) => (typeof s === 'string' ? s === item.scope : s.permission?.code === item.scope)))"
                   :key="api.id"
                   class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200"
                 >
@@ -576,6 +644,9 @@ onMounted(async () => {
                   <th class="px-4 py-2.5">
                     Tanggal Ditambahkan
                   </th>
+                  <th class="px-4 py-2.5 text-right w-24">
+                    Aksi
+                  </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -592,6 +663,24 @@ onMounted(async () => {
                   </td>
                   <td class="px-4 py-2.5 text-slate-500">
                     {{ new Date(ip.createdAt).toLocaleDateString('id-ID') }}
+                  </td>
+                  <td class="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
+                    <button
+                      type="button"
+                      class="p-1 text-slate-400 hover:text-blue-600 rounded transition cursor-pointer"
+                      title="Edit Alamat IP"
+                      @click="openEditIpModal(ip)"
+                    >
+                      <Pencil class="w-3.5 h-3.5 inline" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1 text-slate-400 hover:text-red-600 rounded transition cursor-pointer"
+                      title="Hapus Alamat IP"
+                      @click="handleDeleteIp(ip.id, ip.ipAddress)"
+                    >
+                      <Trash2 class="w-3.5 h-3.5 inline" />
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -813,6 +902,55 @@ onMounted(async () => {
       </form>
     </BaseModal>
 
+    <!-- MODAL EDIT IP WHITELIST -->
+    <BaseModal
+      v-model:open="showEditIpModal"
+      title="Edit Alamat IP Whitelist"
+      subtitle="Perbarui alamat IP atau keterangan server aplikasi"
+      size="md"
+    >
+      <form
+        class="space-y-4"
+        @submit.prevent="handleEditIpSubmit"
+      >
+        <div
+          v-if="editIpError"
+          class="p-2.5 bg-red-50 text-red-700 text-xs rounded border border-red-200"
+        >
+          {{ editIpError }}
+        </div>
+        <BaseInput
+          v-model="editingIpAddress"
+          label="Alamat IP (IPv4 / IPv6)"
+          placeholder="contoh: 192.168.1.100 atau 127.0.0.1"
+          required
+        />
+        <BaseInput
+          v-model="editingIpDesc"
+          label="Keterangan / Deskripsi Server"
+          placeholder="contoh: Server Produksi Diskominfo"
+        />
+        <div class="pt-2 flex justify-end gap-2 border-t border-slate-100">
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            type="button"
+            @click="showEditIpModal = false"
+          >
+            Batal
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            size="sm"
+            type="submit"
+            :loading="editIpSubmitting"
+          >
+            Simpan Perubahan
+          </BaseButton>
+        </div>
+      </form>
+    </BaseModal>
+
     <!-- MODAL ATUR & EDIT KODE DESA -->
     <BaseModal
       :open="showVillageModal"
@@ -890,9 +1028,14 @@ onMounted(async () => {
       >
         <div class="flex items-center justify-between border-b border-slate-200 pb-2">
           <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800">
-              Daftar API Gateway Konawe Selatan:
-            </h4>
+            <div class="flex items-center gap-2">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Daftar API Gateway Konawe Selatan:
+              </h4>
+              <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Swagger OpenAPI Live
+              </span>
+            </div>
             <p class="text-[11px] text-slate-500">
               Centang API yang boleh dipanggil menggunakan access token aplikasi ini.
             </p>
@@ -921,7 +1064,7 @@ onMounted(async () => {
         <!-- Checklist of Available APIs -->
         <div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
           <label
-            v-for="api in GATEWAY_API_CATALOG"
+            v-for="api in apiCatalog"
             :key="api.id"
             class="flex items-start gap-3 p-3 rounded-xl border transition-all cursor-pointer select-none"
             :class="

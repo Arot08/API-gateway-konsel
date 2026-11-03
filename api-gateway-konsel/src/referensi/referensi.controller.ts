@@ -1,16 +1,33 @@
-import { Controller, Get, HttpException, HttpStatus } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  HttpException,
+  HttpStatus,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { RequireScopes } from '../common/decorators/require-permissions.decorator.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { ScopesGuard } from '../common/guards/scopes.guard.js';
 import { ReferensiService } from './referensi.service.js';
 import { RefKabKotaResponseDto } from './dto/ref-kab-kota.dto.js';
 
 @ApiTags('Referensi Wilayah')
-@Controller(['api/ref-kab-kota', 'ref-kab-kota'])
+@ApiBearerAuth('JWT-Auth')
+@UseGuards(JwtAuthGuard, ScopesGuard)
+@RequireScopes('siskeudes:referensi:read')
+@Controller('siskeudes/api/v1/ref-kab-kota')
 export class ReferensiController {
   constructor(private readonly referensiService: ReferensiService) {}
 
   /**
    * Endpoint GET: Mengambil daftar referensi kabupaten/kota
-   * URL: GET http://localhost:3000/api/ref-kab-kota
+   * URL: GET http://localhost:3000/siskeudes/api/v1/ref-kab-kota
    */
   @Get()
   @ApiOperation({

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiExtension,
   ApiOperation,
   ApiParam,
   ApiResponse,
@@ -29,12 +30,12 @@ import {
   DesaFilterQueryDto,
   DesaListResponseDto,
 } from './dto/desa.dto.js';
+import { applyPagination } from './dto/pagination.dto.js';
 import { ReferensiService } from './referensi.service.js';
 
 @ApiTags('Master Wilayah (Kecamatan & Desa)')
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, ScopesGuard, VillageAccessGuard)
-@RequireScopes('siskeudes:wilayah:read')
 @Controller('siskeudes/api/v1/desa')
 export class DesaController {
   private readonly logger = new Logger(DesaController.name);
@@ -47,10 +48,12 @@ export class DesaController {
    * Jika dipanggil oleh aplikasi eksternal, otomatis dibatasi ke daftar desa yang diotorisasi.
    */
   @Get()
+  @RequireScopes('siskeudes:desa:read', 'siskeudes:wilayah:read')
+  @ApiExtension('x-scopes', ['siskeudes:desa:read'])
   @ApiOperation({
     summary: 'Mendapatkan daftar desa dengan filter pencarian dan pembatasan wewenang',
     description:
-      'Mengambil daftar desa dari tabel Ref_Desa. Jika dipanggil oleh aplikasi desa eksternal, output otomatis dibatasi ke desa yang berwenang.',
+      'Mengambil daftar desa dari tabel Ref_Desa. Jika dipanggil oleh aplikasi desa eksternal, output otomatis dibatasi ke desa yang berwenang. Mendukung pagination dengan parameter offset dan limit (limit=0 untuk full dataset).',
   })
   @ApiResponse({
     status: 200,
@@ -70,10 +73,15 @@ export class DesaController {
         data = data.filter((d) => allowedSet.has(normalizeVillageCode(d.kdDesa)));
       }
 
+      // Terapkan pagination setelah filtering wewenang
+      const paginated = applyPagination(data, filter);
+
       return {
         statusCode: HttpStatus.OK,
         message: 'Data master desa berhasil diambil',
-        total: data.length,
+        total: paginated.total,
+        offset: paginated.offset,
+        limit: paginated.limit,
         filter: {
           kd_kec: filter.kd_kec || null,
           search: filter.search || null,
@@ -81,7 +89,7 @@ export class DesaController {
             filter.include_profil === true ||
             String(filter.include_profil) === 'true',
         },
-        data,
+        data: paginated.data,
       };
     } catch (error) {
       this.logger.error(
@@ -105,6 +113,8 @@ export class DesaController {
    */
   @Get(':kdDesa')
   @RequireVillageAccess({ paramName: 'kdDesa' })
+  @RequireScopes('siskeudes:desa-detail:read', 'siskeudes:wilayah:read')
+  @ApiExtension('x-scopes', ['siskeudes:desa-detail:read'])
   @ApiOperation({
     summary: 'Mendapatkan detail satu desa beserta profil pemerintahannya (Terproteksi Wewenang Desa)',
     description:

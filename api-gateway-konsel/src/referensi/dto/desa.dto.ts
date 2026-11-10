@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString } from 'class-validator';
+import { SiskeudesPaginationQueryDto } from './pagination.dto.js';
 
 export class DesaProfilDto {
   @ApiPropertyOptional({ example: 'D. Iskandar', description: 'Nama Kepala Desa' })
@@ -46,17 +48,21 @@ export class DesaItemDto {
   profil?: DesaProfilDto;
 }
 
-export class DesaFilterQueryDto {
+export class DesaFilterQueryDto extends SiskeudesPaginationQueryDto {
   @ApiPropertyOptional({
     description: 'Filter berdasarkan kode kecamatan (2 digit)',
     example: '01',
   })
+  @IsOptional()
+  @IsString()
   kd_kec?: string;
 
   @ApiPropertyOptional({
     description: 'Pencarian berdasarkan nama desa atau kecamatan',
     example: 'lapoa',
   })
+  @IsOptional()
+  @IsString()
   search?: string;
 
   @ApiPropertyOptional({
@@ -64,7 +70,8 @@ export class DesaFilterQueryDto {
     example: false,
     default: false,
   })
-  include_profil?: boolean;
+  @IsOptional()
+  include_profil?: boolean | string;
 }
 
 export class DesaListResponseDto {
@@ -76,6 +83,15 @@ export class DesaListResponseDto {
 
   @ApiProperty({ example: 336, description: 'Total desa ditemukan' })
   total!: number;
+
+  @ApiProperty({ example: 0, description: 'Jumlah baris data awal yang dilewati' })
+  offset!: number;
+
+  @ApiProperty({ example: 0, description: 'Jumlah maksimal data ditarik (0 = seluruh data)' })
+  limit!: number;
+
+  @ApiPropertyOptional({ description: 'Filter yang diterapkan' })
+  filter?: Record<string, any>;
 
   @ApiProperty({ type: [DesaItemDto] })
   data!: DesaItemDto[];

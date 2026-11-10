@@ -270,11 +270,12 @@ export class ReferensiService {
    */
   async getRefKabKota(): Promise<RefKabKota[]> {
     const query = `
-      SELECT TOP (1000)
+      SELECT 
         [Kd_Prov],
         [Kd_Kab_Kota],
         [Nm_Kab_Kota]
       FROM [dbo].[Ref_Kab_Kota]
+      ORDER BY [Kd_Prov] ASC, [Kd_Kab_Kota] ASC;
     `;
 
     this.logger.log('Menjalankan query pengambilan data Ref_Kab_Kota...');

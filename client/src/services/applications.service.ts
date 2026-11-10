@@ -196,8 +196,14 @@ export const applicationsService = {
 
             // Fallback scope jika belum diannotasi secara eksplisit
             if (!scope) {
-              if (path.includes('/kecamatan') || path.includes('/desa')) {
-                scope = 'siskeudes:wilayah:read';
+              if (path === '/siskeudes/api/v1/kecamatan' || path === '/siskeudes/api/v1/kecamatan/') {
+                scope = 'siskeudes:kecamatan:read';
+              } else if (path.includes('/kecamatan')) {
+                scope = 'siskeudes:kecamatan-detail:read';
+              } else if (path === '/siskeudes/api/v1/desa' || path === '/siskeudes/api/v1/desa/') {
+                scope = 'siskeudes:desa:read';
+              } else if (path.includes('/desa')) {
+                scope = 'siskeudes:desa-detail:read';
               } else if (path.includes('/ref-kab-kota') || path.includes('/referensi')) {
                 scope = 'siskeudes:referensi:read';
               } else {

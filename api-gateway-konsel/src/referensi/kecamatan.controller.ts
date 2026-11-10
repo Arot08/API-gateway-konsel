@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiExtension,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -23,12 +24,12 @@ import {
   KecamatanListResponseDto,
   KecamatanQueryDto,
 } from './dto/kecamatan.dto.js';
+import { applyPagination } from './dto/pagination.dto.js';
 import { ReferensiService } from './referensi.service.js';
 
 @ApiTags('Master Wilayah (Kecamatan & Desa)')
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, ScopesGuard)
-@RequireScopes('siskeudes:wilayah:read')
 @Controller('siskeudes/api/v1/kecamatan')
 export class KecamatanController {
   constructor(private readonly referensiService: ReferensiService) {}
@@ -37,16 +38,12 @@ export class KecamatanController {
    * Endpoint GET: Mengambil daftar seluruh master kecamatan di Konawe Selatan
    */
   @Get()
+  @RequireScopes('siskeudes:kecamatan:read', 'siskeudes:wilayah:read')
+  @ApiExtension('x-scopes', ['siskeudes:kecamatan:read'])
   @ApiOperation({
     summary: 'Mendapatkan daftar seluruh Kecamatan di Kabupaten Konawe Selatan',
     description:
-      'Mengambil daftar 25 kecamatan beserta kalkulasi jumlah desa di masing-masing kecamatan dari tabel Ref_Kecamatan dan Ref_Desa.',
-  })
-  @ApiQuery({
-    name: 'search',
-    required: false,
-    description: 'Kata kunci pencarian nama kecamatan',
-    example: 'tinanggea',
+      'Mengambil daftar 25 kecamatan beserta kalkulasi jumlah desa di masing-masing kecamatan dari tabel Ref_Kecamatan dan Ref_Desa. Mendukung pagination dengan parameter offset dan limit (limit=0 untuk full dataset).',
   })
   @ApiResponse({
     status: 200,
@@ -55,12 +52,16 @@ export class KecamatanController {
   })
   async getAllKecamatan(@Query() query: KecamatanQueryDto) {
     try {
-      const data = await this.referensiService.getKecamatan(query.search);
+      const allKecamatan = await this.referensiService.getKecamatan(query.search);
+      const paginated = applyPagination(allKecamatan, query);
+
       return {
         statusCode: HttpStatus.OK,
         message: 'Data master kecamatan berhasil diambil',
-        total: data.length,
-        data,
+        total: paginated.total,
+        offset: paginated.offset,
+        limit: paginated.limit,
+        data: paginated.data,
       };
     } catch (error) {
       throw new HttpException(
@@ -78,6 +79,8 @@ export class KecamatanController {
    * Endpoint GET: Mengambil detail satu kecamatan beserta daftar desa di dalamnya
    */
   @Get(':kdKec')
+  @RequireScopes('siskeudes:kecamatan-detail:read', 'siskeudes:wilayah:read')
+  @ApiExtension('x-scopes', ['siskeudes:kecamatan-detail:read'])
   @ApiOperation({
     summary: 'Mendapatkan detail Kecamatan dan daftar desa di dalamnya',
     description:

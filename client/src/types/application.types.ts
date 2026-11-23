@@ -118,5 +118,15 @@ export const GATEWAY_API_CATALOG: GatewayApiDefinition[] = [
     category: 'Referensi Sistem',
     description: 'Mengambil referensi master kabupaten dan kota dari database SISKEUDES SQL Server.',
   },
+  {
+    id: 'api-pagu-apbdes-agregasi',
+    name: 'Pagu Agregasi APBDes SISKEUDES',
+    method: 'GET',
+    path: '/siskeudes/api/v1/anggaran/pagu',
+    scope: 'siskeudes:anggaran:read',
+    category: 'Anggaran & Pagu APBDes',
+    description:
+      'Menarik data pagu APBDes agregat level Kabupaten, Kecamatan, atau Desa, dengan filter Akun 4 (Pendapatan), Akun 5 (Belanja Bidang 1-5), dan Sumber Dana (DD/DDS, ADD, PAD, dll).',
+  },
 ];
 

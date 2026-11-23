@@ -16,7 +16,7 @@ export interface RefKabKota {
 export class ReferensiService {
   private readonly logger = new Logger(ReferensiService.name);
 
-  constructor(private readonly dbService: DatabaseService) {}
+  constructor(private readonly dbService: DatabaseService) { }
 
   /**
    * Mengambil daftar master kecamatan dengan kalkulasi total desa
@@ -283,3 +283,4 @@ export class ReferensiService {
     return result;
   }
 }
+

@@ -10,6 +10,7 @@ import { PrismaModule } from './database/prisma.module.js';
 import { GatewayModule } from './gateway/gateway.module.js';
 import { HealthController } from './health/health.controller.js';
 import { ReferensiModule } from './referensi/referensi.module.js';
+import { AnggaranModule } from './anggaran/anggaran.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ApplicationModule } from './modules/application/application.module.js';
 import { UserModule } from './modules/user/user.module.js';
@@ -27,6 +28,7 @@ import { UserModule } from './modules/user/user.module.js';
     UserModule,
     GatewayModule,
     ReferensiModule,
+    AnggaranModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

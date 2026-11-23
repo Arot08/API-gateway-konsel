@@ -4,6 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { ReferensiModule } from './referensi/referensi.module.js';
+import { AnggaranModule } from './anggaran/anggaran.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ApplicationModule } from './modules/application/application.module.js';
 import { UserModule } from './modules/user/user.module.js';
@@ -52,6 +53,10 @@ async function bootstrap() {
       'Layanan data master Kecamatan dan Desa Kabupaten Konawe Selatan (Database 2025)',
     )
     .addTag(
+      'Pagu & Anggaran APBDes',
+      'Layanan data pagu dan agregasi APBDes SISKEUDES: Pendapatan (Akun 4), Belanja Bidang 1-5 (Akun 5), dan Sumber Dana (DD/DDS, ADD, PAD, PBH, PBK, dll)',
+    )
+    .addTag(
       'Referensi Wilayah',
       'Layanan data referensi SQL Server (Kabupaten, Kota, dll)',
     )
@@ -83,7 +88,7 @@ async function bootstrap() {
     app,
     siskeudesSwaggerConfig,
     {
-      include: [ReferensiModule],
+      include: [ReferensiModule, AnggaranModule],
     },
   );
   SwaggerModule.setup('docs/siskeudes', app, siskeudesDocument, siskeudesCustomOptions);

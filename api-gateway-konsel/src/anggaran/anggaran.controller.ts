@@ -78,6 +78,9 @@ export class AnggaranController {
         req.allowedVillages,
       );
     } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       this.logger.error(
         `Gagal mengambil data pagu agregasi APBDes: ${error instanceof Error ? error.message : error}`,
         error instanceof Error ? error.stack : undefined,
@@ -130,6 +133,9 @@ export class AnggaranController {
         req.allowedVillages,
       );
     } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       this.logger.error(
         `Gagal mengambil daftar kegiatan APBDes: ${error instanceof Error ? error.message : error}`,
         error instanceof Error ? error.stack : undefined,

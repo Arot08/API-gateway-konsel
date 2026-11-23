@@ -56,14 +56,17 @@ export class AnggaranService {
   /**
    * Menghitung dan mengambil data agregasi Pagu & Realisasi APBDes SISKEUDES
    * Mendukung level Kabupaten, Kecamatan, maupun Desa, serta filter Akun (4/5) dan Sumber Dana.
-   * Menghitung pagu anggaran, realisasi pendapatan (TBP), realisasi belanja (SPP Cair), persentase, dan sisa anggaran.
-   * Saat sumber_dana = ALL, menyajikan breakdown total per masing-masing sumber dana (DDS, ADD, PAD, PBH, dll).
+   * Mendukung pemilihan multi-tahun anggaran via cross-database query T-SQL ([nama_db].[dbo].[tabel]).
    */
   async getPaguAgregasi(
     query: PaguApbdesQueryDto,
     allowedVillages?: string[],
   ): Promise<PaguApbdesResponseDto> {
-    const tahun = query.tahun?.trim() || '2025';
+    // Selesaikan nama database dan prefix T-SQL berdasarkan tahun yang diminta
+    const { dbName, prefix: dbPrefix } = await this.dbService.getTablePrefix(
+      query.tahun,
+    );
+    const tahun = query.tahun?.trim() || dbName;
 
     // Normalisasi Sumber Dana (DD -> DDS untuk kecocokan kode SISKEUDES)
     const rawSumber = query.sumber_dana?.trim().toUpperCase() || 'DDS';
@@ -91,7 +94,7 @@ export class AnggaranService {
       akunFilter === AkunAnggaranEnum.BELANJA;
 
     this.logger.log(
-      `Menarik data Pagu & Realisasi APBDes: Tahun=${tahun}, Level=${level}, SumberDana=${sumberDana}, Akun=${akunFilter}`,
+      `Menarik data Pagu & Realisasi APBDes: DB=${dbName}, Tahun=${tahun}, Level=${level}, SumberDana=${sumberDana}, Akun=${akunFilter}`,
     );
 
     const params: Record<string, any> = { tahun };
@@ -111,6 +114,7 @@ export class AnggaranService {
 
     if (level === TingkatWilayahEnum.DESA) {
       items = await this.queryLevelDesa({
+        dbPrefix,
         tahun,
         sumberDanaFilterAngg,
         sumberDanaFilterSpp,
@@ -123,6 +127,7 @@ export class AnggaranService {
       });
     } else if (level === TingkatWilayahEnum.KECAMATAN) {
       items = await this.queryLevelKecamatan({
+        dbPrefix,
         tahun,
         sumberDanaFilterAngg,
         sumberDanaFilterSpp,
@@ -135,6 +140,7 @@ export class AnggaranService {
     } else {
       // Level KABUPATEN: rekap per kecamatan
       items = await this.queryLevelKabupaten({
+        dbPrefix,
         tahun,
         sumberDanaFilterAngg,
         sumberDanaFilterSpp,
@@ -168,13 +174,16 @@ export class AnggaranService {
 
   /**
    * Menampilkan daftar rincian Kegiatan APBDes (Pagu vs Realisasi Belanja)
-   * Dilengkapi filter tahun, kd_desa, kd_kec, kd_bidang, sumber_dana, search, dan pagination offset/limit.
+   * Dilengkapi filter tahun (multi-database), kd_desa, kd_kec, kd_bidang, sumber_dana, search, dan pagination offset/limit.
    */
   async getDaftarKegiatan(
     query: KegiatanApbdesQueryDto,
     allowedVillages?: string[],
   ): Promise<KegiatanApbdesResponseDto> {
-    const tahun = query.tahun?.trim() || '2025';
+    const { dbName, prefix: dbPrefix } = await this.dbService.getTablePrefix(
+      query.tahun,
+    );
+    const tahun = query.tahun?.trim() || dbName;
 
     // Normalisasi Sumber Dana
     const rawSumber = query.sumber_dana?.trim().toUpperCase() || 'ALL';
@@ -192,6 +201,7 @@ export class AnggaranService {
     }
 
     let items = await this.queryKegiatanRaw({
+      dbPrefix,
       tahun,
       sumberDanaFilterAngg,
       sumberDanaFilterSpp,
@@ -242,9 +252,10 @@ export class AnggaranService {
   }
 
   /**
-   * Mengambil rincian data kegiatan APBDes mentah dari database SQL Server
+   * Mengambil rincian data kegiatan APBDes mentah dari database SQL Server dengan cross-database prefix
    */
   private async queryKegiatanRaw(opts: {
+    dbPrefix: string;
     tahun: string;
     sumberDanaFilterAngg: string;
     sumberDanaFilterSpp: string;
@@ -252,6 +263,7 @@ export class AnggaranService {
     query: KegiatanApbdesQueryDto;
   }): Promise<KegiatanApbdesItemDto[]> {
     const {
+      dbPrefix,
       sumberDanaFilterAngg,
       sumberDanaFilterSpp,
       params,
@@ -296,7 +308,7 @@ export class AnggaranService {
     const sql = `
       WITH LatestPosting AS (
         SELECT Kd_Desa, MAX(KdPosting) as MaxPosting
-        FROM Ta_Anggaran
+        FROM ${dbPrefix}.[Ta_Anggaran]
         WHERE Tahun = @tahun
         GROUP BY Kd_Desa
       ),
@@ -306,7 +318,7 @@ export class AnggaranService {
           a.Kd_Keg,
           a.SumberDana,
           COALESCE(SUM(a.AnggaranStlhPAK), 0) AS paguAnggaran
-        FROM Ta_Anggaran a
+        FROM ${dbPrefix}.[Ta_Anggaran] a
         INNER JOIN LatestPosting lp 
           ON a.Kd_Desa = lp.Kd_Desa AND a.KdPosting = lp.MaxPosting
         WHERE a.Tahun = @tahun AND LEFT(a.Kd_Rincian, 1) = '5' ${sumberDanaFilterAngg}
@@ -318,9 +330,9 @@ export class AnggaranService {
           spp.Kd_Keg,
           spp.Sumberdana AS SumberDana,
           COALESCE(SUM(spp.Nilai), 0) AS realisasiBelanja
-        FROM Ta_SPPRinci spp
+        FROM ${dbPrefix}.[Ta_SPPRinci] spp
         INNER JOIN (
-          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM Ta_Pencairan
+          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM ${dbPrefix}.[Ta_Pencairan]
         ) p ON spp.Tahun = p.Tahun AND spp.Kd_Desa = p.Kd_Desa AND spp.No_SPP = p.No_SPP
         WHERE spp.Tahun = @tahun ${sumberDanaFilterSpp}
         GROUP BY spp.Kd_Desa, spp.Kd_Keg, spp.Sumberdana
@@ -345,15 +357,15 @@ export class AnggaranService {
         COALESCE(pk.paguAnggaran, 0) AS paguAnggaran,
         COALESCE(rk.realisasiBelanja, 0) AS realisasiBelanja
       FROM KegiatanComb kc
-      INNER JOIN Ref_Desa d ON kc.Kd_Desa = d.Kd_Desa
-      INNER JOIN Ref_Kecamatan k ON d.Kd_Kec = k.Kd_Kec
+      INNER JOIN ${dbPrefix}.[Ref_Desa] d ON kc.Kd_Desa = d.Kd_Desa
+      INNER JOIN ${dbPrefix}.[Ref_Kecamatan] k ON d.Kd_Kec = k.Kd_Kec
       LEFT JOIN (
         SELECT Tahun, Kd_Desa, Kd_Keg, 
                MAX(Nama_Kegiatan) as Nama_Kegiatan, 
                MAX(Keluaran) as Keluaran, 
                MAX(Satuan) as Satuan, 
                MAX(Lokasi) as Lokasi
-        FROM Ta_Kegiatan
+        FROM ${dbPrefix}.[Ta_Kegiatan]
         WHERE Tahun = @tahun
         GROUP BY Tahun, Kd_Desa, Kd_Keg
       ) tk ON tk.Tahun = @tahun AND tk.Kd_Desa = kc.Kd_Desa AND tk.Kd_Keg = kc.Kd_Keg
@@ -396,6 +408,7 @@ export class AnggaranService {
    * Agregasi Level Desa: Rincian Pagu & Realisasi per Desa
    */
   private async queryLevelDesa(opts: {
+    dbPrefix: string;
     tahun: string;
     sumberDanaFilterAngg: string;
     sumberDanaFilterSpp: string;
@@ -407,6 +420,7 @@ export class AnggaranService {
     allowedVillages?: string[];
   }): Promise<PaguWilayahItemDto[]> {
     const {
+      dbPrefix,
       tahun,
       sumberDanaFilterAngg,
       sumberDanaFilterSpp,
@@ -445,7 +459,7 @@ export class AnggaranService {
     const sql = `
       WITH LatestPosting AS (
         SELECT Kd_Desa, MAX(KdPosting) as MaxPosting
-        FROM Ta_Anggaran
+        FROM ${dbPrefix}.[Ta_Anggaran]
         WHERE Tahun = @tahun
         GROUP BY Kd_Desa
       ),
@@ -459,7 +473,7 @@ export class AnggaranService {
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '03' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b3,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '04' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b4,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '05' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b5
-        FROM Ta_Anggaran a
+        FROM ${dbPrefix}.[Ta_Anggaran] a
         INNER JOIN LatestPosting lp 
           ON a.Kd_Desa = lp.Kd_Desa AND a.KdPosting = lp.MaxPosting
         WHERE a.Tahun = @tahun ${sumberDanaFilterAngg}
@@ -474,9 +488,9 @@ export class AnggaranService {
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '03' THEN spp.Nilai ELSE 0 END), 0) AS rb3,
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '04' THEN spp.Nilai ELSE 0 END), 0) AS rb4,
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '05' THEN spp.Nilai ELSE 0 END), 0) AS rb5
-        FROM Ta_SPPRinci spp
+        FROM ${dbPrefix}.[Ta_SPPRinci] spp
         INNER JOIN (
-          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM Ta_Pencairan
+          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM ${dbPrefix}.[Ta_Pencairan]
         ) p ON spp.Tahun = p.Tahun AND spp.Kd_Desa = p.Kd_Desa AND spp.No_SPP = p.No_SPP
         WHERE spp.Tahun = @tahun ${sumberDanaFilterSpp}
         GROUP BY spp.Kd_Desa
@@ -485,7 +499,7 @@ export class AnggaranService {
         SELECT 
           tbp.Kd_Desa,
           COALESCE(SUM(tbp.Nilai), 0) AS realPendapatan
-        FROM Ta_TBPRinci tbp
+        FROM ${dbPrefix}.[Ta_TBPRinci] tbp
         WHERE tbp.Tahun = @tahun ${sumberDanaFilterTbp}
         GROUP BY tbp.Kd_Desa
       )
@@ -508,8 +522,8 @@ export class AnggaranService {
         COALESCE(rbd.rb3, 0) AS rb3,
         COALESCE(rbd.rb4, 0) AS rb4,
         COALESCE(rbd.rb5, 0) AS rb5
-      FROM Ref_Desa d
-      INNER JOIN Ref_Kecamatan k ON d.Kd_Kec = k.Kd_Kec
+      FROM ${dbPrefix}.[Ref_Desa] d
+      INNER JOIN ${dbPrefix}.[Ref_Kecamatan] k ON d.Kd_Kec = k.Kd_Kec
       LEFT JOIN AnggAktif aa ON d.Kd_Desa = aa.Kd_Desa
       LEFT JOIN RealBelanjaDesa rbd ON d.Kd_Desa = rbd.Kd_Desa
       LEFT JOIN RealPendapatanDesa rpd ON d.Kd_Desa = rpd.Kd_Desa
@@ -520,7 +534,7 @@ export class AnggaranService {
     const sqlSumber = `
       WITH LatestPosting AS (
         SELECT Kd_Desa, MAX(KdPosting) as MaxPosting
-        FROM Ta_Anggaran
+        FROM ${dbPrefix}.[Ta_Anggaran]
         WHERE Tahun = @tahun
         GROUP BY Kd_Desa
       ),
@@ -530,7 +544,7 @@ export class AnggaranService {
           a.SumberDana,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '4' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS paguPend,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS paguBel
-        FROM Ta_Anggaran a
+        FROM ${dbPrefix}.[Ta_Anggaran] a
         INNER JOIN LatestPosting lp 
           ON a.Kd_Desa = lp.Kd_Desa AND a.KdPosting = lp.MaxPosting
         WHERE a.Tahun = @tahun ${sumberDanaFilterAngg}
@@ -541,9 +555,9 @@ export class AnggaranService {
           spp.Kd_Desa,
           spp.Sumberdana AS SumberDana,
           COALESCE(SUM(spp.Nilai), 0) AS realBel
-        FROM Ta_SPPRinci spp
+        FROM ${dbPrefix}.[Ta_SPPRinci] spp
         INNER JOIN (
-          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM Ta_Pencairan
+          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM ${dbPrefix}.[Ta_Pencairan]
         ) p ON spp.Tahun = p.Tahun AND spp.Kd_Desa = p.Kd_Desa AND spp.No_SPP = p.No_SPP
         WHERE spp.Tahun = @tahun ${sumberDanaFilterSpp}
         GROUP BY spp.Kd_Desa, spp.Sumberdana
@@ -553,7 +567,7 @@ export class AnggaranService {
           tbp.Kd_Desa,
           tbp.SumberDana,
           COALESCE(SUM(tbp.Nilai), 0) AS realPend
-        FROM Ta_TBPRinci tbp
+        FROM ${dbPrefix}.[Ta_TBPRinci] tbp
         WHERE tbp.Tahun = @tahun ${sumberDanaFilterTbp}
         GROUP BY tbp.Kd_Desa, tbp.SumberDana
       ),
@@ -572,13 +586,13 @@ export class AnggaranService {
         COALESCE(rp.realPend, 0) AS realPend,
         COALESCE(ps.paguBel, 0) AS paguBel,
         COALESCE(rb.realBel, 0) AS realBel
-      FROM Ref_Desa d
-      INNER JOIN Ref_Kecamatan k ON d.Kd_Kec = k.Kd_Kec
+      FROM ${dbPrefix}.[Ref_Desa] d
+      INNER JOIN ${dbPrefix}.[Ref_Kecamatan] k ON d.Kd_Kec = k.Kd_Kec
       INNER JOIN SumberComb sc ON d.Kd_Desa = sc.Kd_Desa
       LEFT JOIN PaguSumber ps ON sc.Kd_Desa = ps.Kd_Desa AND sc.SumberDana = ps.SumberDana
       LEFT JOIN RealPendapatanSumber rp ON sc.Kd_Desa = rp.Kd_Desa AND sc.SumberDana = rp.SumberDana
       LEFT JOIN RealBelanjaSumber rb ON sc.Kd_Desa = rb.Kd_Desa AND sc.SumberDana = rb.SumberDana
-      LEFT JOIN Ref_Sumber rs ON sc.SumberDana = rs.Kode
+      LEFT JOIN ${dbPrefix}.[Ref_Sumber] rs ON sc.SumberDana = rs.Kode
       ${whereClause}
       ORDER BY d.Kd_Desa ASC, COALESCE(rs.Urut, 99) ASC;
     `;
@@ -686,6 +700,7 @@ export class AnggaranService {
         sumber_dana: query.sumber_dana,
       };
       const rawKegs = await this.queryKegiatanRaw({
+        dbPrefix,
         tahun,
         sumberDanaFilterAngg,
         sumberDanaFilterSpp,
@@ -712,6 +727,7 @@ export class AnggaranService {
    * Agregasi Level Kecamatan: Rekap Pagu & Realisasi per Kecamatan
    */
   private async queryLevelKecamatan(opts: {
+    dbPrefix: string;
     tahun: string;
     sumberDanaFilterAngg: string;
     sumberDanaFilterSpp: string;
@@ -722,6 +738,7 @@ export class AnggaranService {
     includeBelanja: boolean;
   }): Promise<PaguWilayahItemDto[]> {
     const {
+      dbPrefix,
       sumberDanaFilterAngg,
       sumberDanaFilterSpp,
       sumberDanaFilterTbp,
@@ -740,7 +757,7 @@ export class AnggaranService {
     const sql = `
       WITH LatestPosting AS (
         SELECT Kd_Desa, MAX(KdPosting) as MaxPosting
-        FROM Ta_Anggaran
+        FROM ${dbPrefix}.[Ta_Anggaran]
         WHERE Tahun = @tahun
         GROUP BY Kd_Desa
       ),
@@ -755,10 +772,10 @@ export class AnggaranService {
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '03' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b3,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '04' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b4,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' AND SUBSTRING(a.Kd_Keg, LEN(a.Kd_Desa) + 1, 2) = '05' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS b5
-        FROM Ta_Anggaran a
+        FROM ${dbPrefix}.[Ta_Anggaran] a
         INNER JOIN LatestPosting lp 
           ON a.Kd_Desa = lp.Kd_Desa AND a.KdPosting = lp.MaxPosting
-        INNER JOIN Ref_Desa d ON a.Kd_Desa = d.Kd_Desa
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON a.Kd_Desa = d.Kd_Desa
         WHERE a.Tahun = @tahun ${sumberDanaFilterAngg}
         GROUP BY d.Kd_Kec
       ),
@@ -771,11 +788,11 @@ export class AnggaranService {
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '03' THEN spp.Nilai ELSE 0 END), 0) AS rb3,
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '04' THEN spp.Nilai ELSE 0 END), 0) AS rb4,
           COALESCE(SUM(CASE WHEN SUBSTRING(spp.Kd_Keg, LEN(spp.Kd_Desa) + 1, 2) = '05' THEN spp.Nilai ELSE 0 END), 0) AS rb5
-        FROM Ta_SPPRinci spp
+        FROM ${dbPrefix}.[Ta_SPPRinci] spp
         INNER JOIN (
-          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM Ta_Pencairan
+          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM ${dbPrefix}.[Ta_Pencairan]
         ) p ON spp.Tahun = p.Tahun AND spp.Kd_Desa = p.Kd_Desa AND spp.No_SPP = p.No_SPP
-        INNER JOIN Ref_Desa d ON spp.Kd_Desa = d.Kd_Desa
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON spp.Kd_Desa = d.Kd_Desa
         WHERE spp.Tahun = @tahun ${sumberDanaFilterSpp}
         GROUP BY d.Kd_Kec
       ),
@@ -783,8 +800,8 @@ export class AnggaranService {
         SELECT 
           d.Kd_Kec,
           COALESCE(SUM(tbp.Nilai), 0) AS realPendapatan
-        FROM Ta_TBPRinci tbp
-        INNER JOIN Ref_Desa d ON tbp.Kd_Desa = d.Kd_Desa
+        FROM ${dbPrefix}.[Ta_TBPRinci] tbp
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON tbp.Kd_Desa = d.Kd_Desa
         WHERE tbp.Tahun = @tahun ${sumberDanaFilterTbp}
         GROUP BY d.Kd_Kec
       )
@@ -806,7 +823,7 @@ export class AnggaranService {
         COALESCE(rb.rb3, 0) AS rb3,
         COALESCE(rb.rb4, 0) AS rb4,
         COALESCE(rb.rb5, 0) AS rb5
-      FROM Ref_Kecamatan k
+      FROM ${dbPrefix}.[Ref_Kecamatan] k
       LEFT JOIN PaguKec pk ON k.Kd_Kec = pk.Kd_Kec
       LEFT JOIN RealBelanjaKec rb ON k.Kd_Kec = rb.Kd_Kec
       LEFT JOIN RealPendapatanKec rp ON k.Kd_Kec = rp.Kd_Kec
@@ -817,7 +834,7 @@ export class AnggaranService {
     const sqlSumber = `
       WITH LatestPosting AS (
         SELECT Kd_Desa, MAX(KdPosting) as MaxPosting
-        FROM Ta_Anggaran
+        FROM ${dbPrefix}.[Ta_Anggaran]
         WHERE Tahun = @tahun
         GROUP BY Kd_Desa
       ),
@@ -827,10 +844,10 @@ export class AnggaranService {
           a.SumberDana,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '4' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS paguPend,
           COALESCE(SUM(CASE WHEN LEFT(a.Kd_Rincian, 1) = '5' THEN a.AnggaranStlhPAK ELSE 0 END), 0) AS paguBel
-        FROM Ta_Anggaran a
+        FROM ${dbPrefix}.[Ta_Anggaran] a
         INNER JOIN LatestPosting lp 
           ON a.Kd_Desa = lp.Kd_Desa AND a.KdPosting = lp.MaxPosting
-        INNER JOIN Ref_Desa d ON a.Kd_Desa = d.Kd_Desa
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON a.Kd_Desa = d.Kd_Desa
         WHERE a.Tahun = @tahun ${sumberDanaFilterAngg}
         GROUP BY d.Kd_Kec, a.SumberDana
       ),
@@ -839,11 +856,11 @@ export class AnggaranService {
           d.Kd_Kec,
           spp.Sumberdana AS SumberDana,
           COALESCE(SUM(spp.Nilai), 0) AS realBel
-        FROM Ta_SPPRinci spp
+        FROM ${dbPrefix}.[Ta_SPPRinci] spp
         INNER JOIN (
-          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM Ta_Pencairan
+          SELECT DISTINCT Tahun, Kd_Desa, No_SPP FROM ${dbPrefix}.[Ta_Pencairan]
         ) p ON spp.Tahun = p.Tahun AND spp.Kd_Desa = p.Kd_Desa AND spp.No_SPP = p.No_SPP
-        INNER JOIN Ref_Desa d ON spp.Kd_Desa = d.Kd_Desa
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON spp.Kd_Desa = d.Kd_Desa
         WHERE spp.Tahun = @tahun ${sumberDanaFilterSpp}
         GROUP BY d.Kd_Kec, spp.Sumberdana
       ),
@@ -852,8 +869,8 @@ export class AnggaranService {
           d.Kd_Kec,
           tbp.SumberDana,
           COALESCE(SUM(tbp.Nilai), 0) AS realPend
-        FROM Ta_TBPRinci tbp
-        INNER JOIN Ref_Desa d ON tbp.Kd_Desa = d.Kd_Desa
+        FROM ${dbPrefix}.[Ta_TBPRinci] tbp
+        INNER JOIN ${dbPrefix}.[Ref_Desa] d ON tbp.Kd_Desa = d.Kd_Desa
         WHERE tbp.Tahun = @tahun ${sumberDanaFilterTbp}
         GROUP BY d.Kd_Kec, tbp.SumberDana
       ),
@@ -872,12 +889,12 @@ export class AnggaranService {
         COALESCE(rp.realPend, 0) AS realPend,
         COALESCE(ps.paguBel, 0) AS paguBel,
         COALESCE(rb.realBel, 0) AS realBel
-      FROM Ref_Kecamatan k
+      FROM ${dbPrefix}.[Ref_Kecamatan] k
       INNER JOIN SumberCombKec sc ON k.Kd_Kec = sc.Kd_Kec
       LEFT JOIN PaguSumberKec ps ON sc.Kd_Kec = ps.Kd_Kec AND sc.SumberDana = ps.SumberDana
       LEFT JOIN RealPendapatanSumberKec rp ON sc.Kd_Kec = rp.Kd_Kec AND sc.SumberDana = rp.SumberDana
       LEFT JOIN RealBelanjaSumberKec rb ON sc.Kd_Kec = rb.Kd_Kec AND sc.SumberDana = rb.SumberDana
-      LEFT JOIN Ref_Sumber rs ON sc.SumberDana = rs.Kode
+      LEFT JOIN ${dbPrefix}.[Ref_Sumber] rs ON sc.SumberDana = rs.Kode
       ${whereClause}
       ORDER BY k.Kd_Kec ASC, COALESCE(rs.Urut, 99) ASC;
     `;
@@ -973,6 +990,7 @@ export class AnggaranService {
    * Agregasi Level Kabupaten: Menampilkan rekap seluruh kecamatan di Kabupaten
    */
   private async queryLevelKabupaten(opts: {
+    dbPrefix: string;
     tahun: string;
     sumberDanaFilterAngg: string;
     sumberDanaFilterSpp: string;

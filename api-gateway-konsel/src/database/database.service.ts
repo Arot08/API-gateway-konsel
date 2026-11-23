@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -12,6 +14,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
   private pool: ConnectionPool | null = null;
   private connectingPromise: Promise<ConnectionPool | null> | null = null;
+  private cachedDatabases: string[] | null = null;
+  private cachedDatabasesExpiresAt: number = 0;
   public readonly sql = sql;
 
   constructor(private readonly configService: ConfigService) {}
@@ -264,5 +268,109 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  /**
+   * Mendapatkan nama database default dari konfigurasi/env
+   */
+  getDefaultDatabase(): string {
+    const configDb = this.configService.get<SqlConfig>('database');
+    return configDb?.database || process.env.DB_NAME || '2025';
+  }
+
+  /**
+   * Mengambil daftar nama database yang berstatus ONLINE di instance SQL Server.
+   * Di-cache selama 60 detik untuk meminimalkan beban query katalog.
+   */
+  async getAvailableDatabases(forceRefresh = false): Promise<string[]> {
+    if (
+      !forceRefresh &&
+      this.cachedDatabases &&
+      Date.now() < this.cachedDatabasesExpiresAt
+    ) {
+      return this.cachedDatabases;
+    }
+
+    try {
+      const rows = await this.query<{ name: string }>(
+        'SELECT name FROM sys.databases WHERE state = 0 ORDER BY name ASC;',
+      );
+      this.cachedDatabases = rows.map((r) => r.name);
+      this.cachedDatabasesExpiresAt = Date.now() + 60_000;
+      return this.cachedDatabases;
+    } catch (error) {
+      this.logger.warn(
+        `Gagal membaca sys.databases: ${error instanceof Error ? error.message : error}`,
+      );
+      return this.cachedDatabases || [this.getDefaultDatabase()];
+    }
+  }
+
+  /**
+   * Menyelesaikan nama database berdasarkan parameter tahun anggaran.
+   * Melakukan sanitasi ketat (mencegah SQL Injection nama identifier DB)
+   * dan memverifikasi keberadaan database di SQL Server.
+   */
+  async resolveDatabaseName(tahun?: string): Promise<string> {
+    const defaultDb = this.getDefaultDatabase();
+    if (!tahun || !tahun.trim()) {
+      return defaultDb;
+    }
+
+    const cleanTahun = tahun.trim();
+    if (!/^\d{4}$/.test(cleanTahun)) {
+      throw new BadRequestException(
+        `Format parameter tahun "${tahun}" tidak valid. Parameter tahun harus berupa 4 digit angka (contoh: 2024, 2025).`,
+      );
+    }
+
+    const available = await this.getAvailableDatabases();
+
+    // 1. Cek kecocokan eksak (case-insensitive)
+    const exactMatch = available.find(
+      (db) => db.toLowerCase() === cleanTahun.toLowerCase(),
+    );
+    if (exactMatch) {
+      return exactMatch;
+    }
+
+    // 2. Cek apakah ada pola SISKEUDES_{tahun} atau serupa
+    const patternMatch = available.find(
+      (db) =>
+        db.toLowerCase().includes(cleanTahun) &&
+        (db.toLowerCase().includes('siskeudes') ||
+          db.toLowerCase().includes('apbdes') ||
+          db.toLowerCase().includes('konsel')),
+    );
+    if (patternMatch) {
+      return patternMatch;
+    }
+
+    // 3. Jika tidak ditemukan, susun daftar database yang relevan untuk pesan error
+    const relevantDbs = available
+      .filter(
+        (db) =>
+          /^\d{4}$/.test(db) ||
+          db.toLowerCase().includes('siskeudes') ||
+          db.toLowerCase().includes('apbdes'),
+      )
+      .join(', ');
+
+    throw new NotFoundException(
+      `Database SISKEUDES untuk Tahun Anggaran ${cleanTahun} belum tersedia di server SQL Server. Database tahunan yang terdeteksi: [${relevantDbs || available.join(', ')}].`,
+    );
+  }
+
+  /**
+   * Helper untuk mendapatkan database prefix T-SQL ([nama_db].[dbo])
+   */
+  async getTablePrefix(
+    tahun?: string,
+  ): Promise<{ dbName: string; prefix: string }> {
+    const dbName = await this.resolveDatabaseName(tahun);
+    return {
+      dbName,
+      prefix: `[${dbName}].[dbo]`,
+    };
   }
 }

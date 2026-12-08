@@ -17,7 +17,6 @@ export class AppService {
       status: 'ONLINE',
       routes: routes.map((r) => ({
         prefix: r.path,
-        target: r.target,
       })),
       // endpoints: {
       //   info: '/',

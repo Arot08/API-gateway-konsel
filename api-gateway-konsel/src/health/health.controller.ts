@@ -1,10 +1,14 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiOperation,
   ApiResponse,
   ApiTags,
   ApiExcludeController,
 } from '@nestjs/swagger';
+import { Roles } from '../common/decorators/require-permissions.decorator.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
 import { DatabaseService } from '../database/database.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 
@@ -21,7 +25,7 @@ export class HealthController {
   @ApiOperation({
     summary: 'Cek status kesehatan API Gateway dan Database',
     description:
-      'Memeriksa status uptime API Gateway serta status konektivitas pool SQL Server dan MySQL Prisma',
+      'Memeriksa status uptime API Gateway serta status konektivitas dasar tanpa membocorkan versi/detail internal server.',
   })
   @ApiResponse({
     status: 200,
@@ -51,20 +55,23 @@ export class HealthController {
       },
       databases: {
         sqlServer: {
-          name: 'SQL Server (SISKEUDES 2025)',
-          ...sqlServerHealth,
+          name: 'SQL Server (SISKEUDES)',
+          isConnected: sqlServerHealth.isConnected,
         },
         mysql: {
-          name: 'MySQL (Prisma Operational DB)',
-          ...mysqlHealth,
+          name: 'MySQL (Operational DB)',
+          isConnected: mysqlHealth.isConnected,
         },
       },
     };
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN_OPD')
+  @ApiBearerAuth('JWT-Auth')
   @Get('db')
   @ApiOperation({
-    summary: 'Cek koneksi database SQL Server dan MySQL Prisma secara spesifik',
+    summary: 'Cek koneksi database SQL Server dan MySQL Prisma secara spesifik (Khusus Admin)',
   })
   @ApiResponse({
     status: 200,
@@ -76,9 +83,24 @@ export class HealthController {
       this.prismaService.checkConnection(),
     ]);
 
+    const isProd = process.env.NODE_ENV === 'production';
+
     return {
-      sqlServer: sqlServerHealth,
-      mysql: mysqlHealth,
+      sqlServer: {
+        isConnected: sqlServerHealth.isConnected,
+        latencyMs: sqlServerHealth.latencyMs,
+        ...(isProd
+          ? {}
+          : {
+              serverInfo: sqlServerHealth.serverInfo,
+              error: sqlServerHealth.error,
+            }),
+      },
+      mysql: {
+        isConnected: mysqlHealth.isConnected,
+        latencyMs: mysqlHealth.latencyMs,
+        ...(isProd ? {} : { error: mysqlHealth.error }),
+      },
     };
   }
 }

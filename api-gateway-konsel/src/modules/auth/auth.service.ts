@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { PrismaService } from '../../database/prisma.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { OAuthTokenDto } from './dto/oauth-token.dto.js';
@@ -28,6 +29,57 @@ export class AuthService {
    */
   private hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  /**
+   * Memeriksa apakah alamat IP klien cocok dengan daftar whitelist (IPv4, IPv6, atau CIDR).
+   * Bersifat fail-closed: jika IP klien tidak valid atau kosong, hasilnya false.
+   */
+  private isIpWhitelisted(
+    clientIp: string | undefined,
+    whitelistedIps: string[],
+  ): boolean {
+    if (!clientIp) {
+      return false;
+    }
+
+    const cleanClientIp = clientIp.trim().replace(/^::ffff:/i, '');
+    const clientIpVersion = net.isIP(cleanClientIp);
+    if (clientIpVersion === 0) {
+      return false;
+    }
+
+    const blockList = new net.BlockList();
+    for (const rawEntry of whitelistedIps) {
+      const entry = rawEntry.trim();
+      if (!entry) continue;
+
+      if (entry.includes('/')) {
+        const [rawSubnet, prefixStr] = entry.split('/');
+        const subnet = rawSubnet.trim().replace(/^::ffff:/i, '');
+        const prefix = Number(prefixStr);
+        const subnetVersion = net.isIP(subnet);
+
+        if (subnetVersion === 4 && Number.isInteger(prefix) && prefix >= 0 && prefix <= 32) {
+          blockList.addSubnet(subnet, prefix, 'ipv4');
+        } else if (subnetVersion === 6 && Number.isInteger(prefix) && prefix >= 0 && prefix <= 128) {
+          blockList.addSubnet(subnet, prefix, 'ipv6');
+        }
+      } else {
+        const cleanAddr = entry.replace(/^::ffff:/i, '');
+        const addrVersion = net.isIP(cleanAddr);
+        if (addrVersion === 4) {
+          blockList.addAddress(cleanAddr, 'ipv4');
+        } else if (addrVersion === 6) {
+          blockList.addAddress(cleanAddr, 'ipv6');
+        }
+      }
+    }
+
+    return blockList.check(
+      cleanClientIp,
+      clientIpVersion === 4 ? 'ipv4' : 'ipv6',
+    );
   }
 
   /**
@@ -261,7 +313,7 @@ export class AuthService {
     if (refreshToken) {
       const incomingHash = this.hashToken(refreshToken);
       await this.prisma.refreshToken.updateMany({
-        where: { tokenHash: incomingHash },
+        where: { tokenHash: incomingHash, userId },
         data: { isRevoked: true },
       });
     } else {
@@ -298,7 +350,16 @@ export class AuthService {
     });
 
     if (!app) {
-      throw new UnauthorizedException('Kredensial client_id tidak valid');
+      throw new UnauthorizedException('Kredensial client_id atau client_secret tidak valid');
+    }
+
+    // Verifikasi Client Secret (Bcrypt) lebih dulu untuk mencegah enumerasi status/ID
+    const isSecretValid = await bcrypt.compare(
+      client_secret,
+      app.clientSecretHash,
+    );
+    if (!isSecretValid) {
+      throw new UnauthorizedException('Kredensial client_id atau client_secret tidak valid');
     }
 
     // Verifikasi Status Persetujuan Aplikasi
@@ -323,28 +384,16 @@ export class AuthService {
       throw new ForbiddenException('Masa berlaku izin aplikasi telah habis.');
     }
 
-    // Verifikasi Client Secret (Bcrypt)
-    const isSecretValid = await bcrypt.compare(
-      client_secret,
-      app.clientSecretHash,
-    );
-    if (!isSecretValid) {
-      throw new UnauthorizedException('Kredensial client_secret tidak valid');
-    }
-
-    // Verifikasi IP Whitelist jika aplikasi memiliki daftar whitelist
-    if (app.ipWhitelists && app.ipWhitelists.length > 0 && clientIp) {
-      const cleanClientIp = clientIp.replace(/^::ffff:/, ''); // normalisasi IPv4-mapped IPv6
-      const isIpAllowed = app.ipWhitelists.some((wl) => {
-        const cleanWl = wl.ipAddress.trim();
-        return (
-          cleanWl === cleanClientIp ||
-          cleanWl === '127.0.0.1' ||
-          cleanWl === '::1'
-        );
-      });
+    // Verifikasi IP Whitelist (fail-closed, mendukung IPv4, IPv6, dan subnet CIDR)
+    if (app.ipWhitelists && app.ipWhitelists.length > 0) {
+      const cleanClientIp = (clientIp || 'unknown').trim().replace(/^::ffff:/i, '');
+      const allowedList = app.ipWhitelists.map((wl) => wl.ipAddress);
+      const isIpAllowed = this.isIpWhitelisted(clientIp, allowedList);
 
       if (!isIpAllowed) {
+        this.logger.warn(
+          `Penolakan IP Whitelist untuk clientId=${app.clientId}, clientIp=${cleanClientIp}`,
+        );
         throw new ForbiddenException(
           `Alamat IP pengirim [${cleanClientIp}] tidak terdaftar dalam whitelist aplikasi ini.`,
         );

@@ -293,7 +293,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const rows = await this.query<{ name: string }>(
-        'SELECT name FROM sys.databases WHERE state = 0 ORDER BY name ASC;',
+        'SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name ASC;',
       );
       this.cachedDatabases = rows.map((r) => r.name);
       this.cachedDatabasesExpiresAt = Date.now() + 60_000;
@@ -326,7 +326,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     const available = await this.getAvailableDatabases();
 
-    // 1. Cek kecocokan eksak (case-insensitive)
+    // 1. Cek prioritas format versi SISKEUDES: V2_{tahun}, V_{tahun}, atau akhiran _{tahun} (misal: V2_2026)
+    const versionMatch = available.find(
+      (db) =>
+        db.toLowerCase() === `v2_${cleanTahun.toLowerCase()}` ||
+        db.toLowerCase() === `v_${cleanTahun.toLowerCase()}` ||
+        db.toLowerCase().endsWith(`_${cleanTahun.toLowerCase()}`),
+    );
+    if (versionMatch) {
+      return versionMatch;
+    }
+
+    // 2. Cek kecocokan eksak (case-insensitive, misal: 2026)
     const exactMatch = available.find(
       (db) => db.toLowerCase() === cleanTahun.toLowerCase(),
     );
@@ -334,25 +345,27 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       return exactMatch;
     }
 
-    // 2. Cek apakah ada pola SISKEUDES_{tahun} atau serupa
+    // 3. Cek apakah ada pola SISKEUDES_{tahun} atau serupa
     const patternMatch = available.find(
       (db) =>
         db.toLowerCase().includes(cleanTahun) &&
         (db.toLowerCase().includes('siskeudes') ||
           db.toLowerCase().includes('apbdes') ||
-          db.toLowerCase().includes('konsel')),
+          db.toLowerCase().includes('konsel') ||
+          db.toLowerCase().startsWith('v')),
     );
     if (patternMatch) {
       return patternMatch;
     }
 
-    // 3. Jika tidak ditemukan, susun daftar database yang relevan untuk pesan error
+    // 4. Jika tidak ditemukan, susun daftar database yang relevan untuk pesan error
     const relevantDbs = available
       .filter(
         (db) =>
           /^\d{4}$/.test(db) ||
           db.toLowerCase().includes('siskeudes') ||
-          db.toLowerCase().includes('apbdes'),
+          db.toLowerCase().includes('apbdes') ||
+          db.toLowerCase().startsWith('v'),
       )
       .join(', ');
 

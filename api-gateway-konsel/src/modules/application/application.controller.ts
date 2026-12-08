@@ -17,6 +17,8 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/require-permissions.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/roles.guard.js';
@@ -32,6 +34,7 @@ import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
 export class ApplicationController {
   constructor(private readonly appService: ApplicationService) { }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post()
   @ApiOperation({
     summary: 'Registrasi aplikasi pihak ketiga / desa baru',
@@ -168,6 +171,38 @@ export class ApplicationController {
     @Param('villageCode') villageCode: string,
   ) {
     return this.appService.removeVillageAccess(id, villageCode);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get(':id/reveal-secret')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Buka / dekripsi Client Secret utuh aplikasi (Khusus SUPER_ADMIN)',
+    description:
+      'Mendekripsi Client Secret dari penyimpanan AES-256-GCM secara on-demand untuk kebutuhan operasional Super Admin. Akses dicatat di log audit.',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  async revealClientSecret(
+    @Param('id') id: string,
+    @CurrentUser('username') username: string,
+  ) {
+    return this.appService.revealClientSecret(id, username);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @Post(':id/rotate-secret')
+  @ApiBearerAuth('JWT-Auth')
+  @ApiOperation({
+    summary: 'Rotasi / terbitkan ulang Client Secret aplikasi eksternal',
+    description:
+      'Menghasilkan client_secret baru dan menonaktifkan secret lama. Secret baru hanya ditampilkan satu kali pada respons ini.',
+  })
+  @ApiParam({ name: 'id', description: 'UUID Aplikasi' })
+  async rotateClientSecret(@Param('id') id: string) {
+    return this.appService.rotateClientSecret(id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

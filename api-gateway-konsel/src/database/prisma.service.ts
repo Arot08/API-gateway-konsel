@@ -19,9 +19,13 @@ export class PrismaService
 
   constructor(private readonly configService: ConfigService) {
     const dbUrl =
-      configService.get<string>('DATABASE_URL') ||
-      process.env.DATABASE_URL ||
-      'mysql://root:root@localhost:3306/api_siskeudes';
+      configService.get<string>('DATABASE_URL') || process.env.DATABASE_URL;
+
+    if (!dbUrl) {
+      throw new Error(
+        'DATABASE_URL wajib dikonfigurasi di environment (.env) sebelum menjalankan aplikasi.',
+      );
+    }
 
     const parsed = new URL(dbUrl);
     const pool = createPool({

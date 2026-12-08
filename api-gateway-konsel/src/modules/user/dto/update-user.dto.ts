@@ -36,10 +36,10 @@ export class UpdateUserDto {
 
   @ApiPropertyOptional({
     example: 'PasswordBaru2026!',
-    description: 'Kosongkan jika tidak ingin mengubah kata sandi',
+    description: 'Kosongkan jika tidak ingin mengubah kata sandi (minimal 8 karakter)',
   })
   @IsOptional()
-  @MinLength(6, { message: 'Kata sandi minimal 6 karakter' })
+  @MinLength(8, { message: 'Kata sandi minimal 8 karakter' })
   @IsString()
   password?: string;
 

@@ -2,6 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { ReferensiModule } from './referensi/referensi.module.js';
 import { AnggaranModule } from './anggaran/anggaran.module.js';
@@ -12,6 +13,32 @@ import { UserModule } from './modules/user/user.module.js';
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const isProd = process.env.NODE_ENV === 'production';
+
+  // Nonaktifkan header X-Powered-By Express
+  app.disable('x-powered-by');
+
+  // Konfigurasi trust proxy secara eksplisit (hanya aktif jika di belakang reverse proxy tepercaya)
+  const trustProxy = process.env.TRUST_PROXY?.trim();
+  if (trustProxy) {
+    if (trustProxy === 'true') {
+      app.set('trust proxy', 1);
+    } else if (/^\d+$/.test(trustProxy)) {
+      app.set('trust proxy', parseInt(trustProxy, 10));
+    } else if (trustProxy !== 'false') {
+      app.set('trust proxy', trustProxy);
+    }
+  }
+
+  // HTTP Security Headers (Helmet)
+  const enableSwagger = !isProd || process.env.ENABLE_SWAGGER === 'true';
+  app.use(
+    helmet({
+      // Izinkan inline script/style Swagger UI hanya saat Swagger diaktifkan
+      contentSecurityPolicy: enableSwagger ? false : undefined,
+      crossOriginEmbedderPolicy: false,
+    }),
+  );
 
   // Global Validation Pipe untuk DTO payload & query parameters
   app.useGlobalPipes(
@@ -22,16 +49,44 @@ async function bootstrap() {
     }),
   );
 
-  // Mengaktifkan CORS (Express CORS middleware bawaan)
+  // Mengaktifkan CORS berbasis whitelist origin (tidak pernah '*' bersamaan dengan credentials: true)
+  const configuredOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  const allowedOrigins =
+    configuredOrigins.length > 0
+      ? configuredOrigins
+      : isProd
+        ? []
+        : [
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+            'http://localhost:3000',
+            'http://127.0.0.1:3000',
+          ];
+
   app.enableCors({
-    origin: '*',
+    origin: (origin, callback) => {
+      // Izinkan request non-browser (server-to-server, curl, Postman) yang tidak mengirim Origin
+      if (!origin) {
+        return callback(null, true);
+      }
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      logger.warn(`CORS menolak request dari origin tidak terdaftar: ${origin}`);
+      return callback(new Error('Origin tidak diizinkan oleh kebijakan CORS'));
+    },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
 
-  // =========================================================================
-  // 1. DOKUMENTASI SWAGGER: KHUSUS SISKEUDES 2025 (/docs/siskeudes)
-  // =========================================================================
+  if (enableSwagger) {
+    // =========================================================================
+    // 1. DOKUMENTASI SWAGGER: KHUSUS SISKEUDES 2025 (/docs/siskeudes)
+    // =========================================================================
   const siskeudesSwaggerConfig = new DocumentBuilder()
     .setTitle('API SISKEUDES 2025 - Kab. Konawe Selatan')
     .setDescription(
@@ -223,12 +278,15 @@ async function bootstrap() {
   );
   SwaggerModule.setup('docs', app, mainDocument, mainCustomOptions);
   SwaggerModule.setup('api-docs', app, mainDocument, mainCustomOptions);
+  }
 
   const port = process.env.PORT ?? 3000;
   await app.listen(port);
   logger.log(`API Gateway siap berjalan di: http://localhost:${port}`);
-  logger.log(`Swagger Portal Utama   : http://localhost:${port}/docs`);
-  logger.log(`Swagger Khusus SISKEUDES: http://localhost:${port}/docs/siskeudes`);
-  logger.log(`Swagger Aplikasi Lain  : http://localhost:${port}/docs/applain`);
+  if (enableSwagger) {
+    logger.log(`Swagger Portal Utama   : http://localhost:${port}/docs`);
+    logger.log(`Swagger Khusus SISKEUDES: http://localhost:${port}/docs/siskeudes`);
+    logger.log(`Swagger Aplikasi Lain  : http://localhost:${port}/docs/applain`);
+  }
 }
 await bootstrap();

@@ -1,11 +1,18 @@
 import {
   BadRequestException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
+import {
+  decryptClientSecret,
+  encryptClientSecret,
+  isEncryptedSecret,
+} from '../../common/utils/secret-crypto.util.js';
 import { normalizeVillageCode } from '../../common/utils/village.util.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AddIpWhitelistDto, UpdateIpWhitelistDto } from './dto/add-ip.dto.js';
@@ -18,7 +25,37 @@ import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
 export class ApplicationService {
   private readonly logger = new Logger(ApplicationService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  /**
+   * Mendapatkan kunci enkripsi AES-256-GCM untuk penyimpanan Client Secret
+   */
+  private getEncryptionKey(): string {
+    const key =
+      this.configService.get<string>('CLIENT_SECRET_ENCRYPTION_KEY')?.trim() ||
+      process.env.CLIENT_SECRET_ENCRYPTION_KEY?.trim();
+
+    if (key) {
+      return key;
+    }
+
+    const jwtFallback =
+      this.configService.get<string>('JWT_SECRET')?.trim() ||
+      process.env.JWT_SECRET?.trim();
+    if (jwtFallback) {
+      this.logger.warn(
+        'CLIENT_SECRET_ENCRYPTION_KEY belum diatur di .env; menggunakan turunan kunci dari JWT_SECRET. Disarankan mengatur CLIENT_SECRET_ENCRYPTION_KEY tersendiri.',
+      );
+      return jwtFallback;
+    }
+
+    throw new InternalServerErrorException(
+      'Kunci enkripsi CLIENT_SECRET_ENCRYPTION_KEY belum dikonfigurasi.',
+    );
+  }
 
   /**
    * Mendaftarkan aplikasi eksternal baru (Default Status: PENDING)
@@ -40,11 +77,24 @@ export class ApplicationService {
       new Set((dto.villageCodes || []).map(normalizeVillageCode).filter(Boolean)),
     );
 
+    // Larang permintaan akses wildcard (*) pada pendaftaran publik; hanya admin yang boleh menetapkan '*'
+    if (normalizedVillages.includes('*')) {
+      throw new BadRequestException(
+        'Akses wildcard (*) tidak dapat diajukan lewat registrasi publik. Hubungi Admin Dashboard.',
+      );
+    }
+
     // Cari permissions id untuk scopes yang diajukan
     const requestedScopes = dto.scopes || [];
     const permissions = await this.prisma.permission.findMany({
       where: { code: { in: requestedScopes } },
     });
+
+    // Enkripsi Client Secret menggunakan AES-256-GCM agar aman di database namun dapat dibuka oleh SUPER_ADMIN
+    const encryptedSecret = encryptClientSecret(
+      rawSecret,
+      this.getEncryptionKey(),
+    );
 
     const app = await this.prisma.clientApp.create({
       data: {
@@ -53,7 +103,7 @@ export class ApplicationService {
         clientId,
         clientSecretHash,
         secretPrefix,
-        clientSecret: rawSecret,
+        clientSecret: encryptedSecret, // Disimpan dalam format terenkripsi AES-256-GCM (enc:v1:...)
         status: 'PENDING', // Wajib melalui persetujuan admin dashboard
         rateLimitPerMinute: dto.rateLimitPerMinute || 60,
         villageAccess: {
@@ -127,20 +177,6 @@ export class ApplicationService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Otomatis lengkapi Full Secret jika ada aplikasi lama yang belum terisi
-    for (const app of apps) {
-      if (!app.clientSecret) {
-        const randomPart = crypto.randomBytes(18).toString('base64url');
-        const fullSecret = `${app.secretPrefix}${randomPart}`;
-        const clientSecretHash = await bcrypt.hash(fullSecret, 10);
-        await this.prisma.clientApp.update({
-          where: { id: app.id },
-          data: { clientSecret: fullSecret, clientSecretHash },
-        });
-        app.clientSecret = fullSecret;
-      }
-    }
-
     return {
       statusCode: 200,
       total: apps.length,
@@ -150,7 +186,8 @@ export class ApplicationService {
         organization: app.organization,
         clientId: app.clientId,
         secretPrefix: app.secretPrefix,
-        clientSecret: app.clientSecret,
+        maskedSecret: `${app.secretPrefix}************************`,
+        canRevealSecret: Boolean(app.clientSecret),
         status: app.status,
         rateLimitPerMinute: app.rateLimitPerMinute,
         totalVillages: app.villageAccess.length,
@@ -193,7 +230,8 @@ export class ApplicationService {
         organization: app.organization,
         clientId: app.clientId,
         secretPrefix: app.secretPrefix,
-        clientSecret: app.clientSecret,
+        maskedSecret: `${app.secretPrefix}************************`,
+        canRevealSecret: Boolean(app.clientSecret),
         status: app.status,
         rateLimitPerMinute: app.rateLimitPerMinute,
         villageAccess: app.villageAccess,
@@ -203,6 +241,119 @@ export class ApplicationService {
         ipWhitelists: app.ipWhitelists,
         createdAt: app.createdAt,
         updatedAt: app.updatedAt,
+      },
+    };
+  }
+
+  /**
+   * Membuka/mendekripsi Client Secret utuh khusus untuk SUPER_ADMIN (on-demand).
+   * Jika masih ada data legacy plaintext yang valid di DB, otomatis ditingkatkan ke AES-256-GCM.
+   */
+  async revealClientSecret(id: string, requestedBy?: string) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    if (!app.clientSecret) {
+      throw new NotFoundException(
+        'Client Secret tidak tersedia untuk aplikasi ini. Gunakan tombol Rotasi Secret untuk menerbitkan secret baru yang terenkripsi.',
+      );
+    }
+
+    const encKey = this.getEncryptionKey();
+    let plaintextSecret: string;
+
+    if (isEncryptedSecret(app.clientSecret)) {
+      try {
+        plaintextSecret = decryptClientSecret(app.clientSecret, encKey);
+      } catch (err) {
+        this.logger.error(
+          `Gagal mendekripsi Client Secret untuk aplikasi '${app.clientId}': ${err instanceof Error ? err.message : err}`,
+        );
+        throw new InternalServerErrorException(
+          'Gagal mendekripsi Client Secret. Periksa kecocokan CLIENT_SECRET_ENCRYPTION_KEY atau lakukan Rotasi Secret.',
+        );
+      }
+    } else {
+      // Migrasi otomatis data lama (legacy plaintext) ke format terenkripsi AES-256-GCM
+      const matchesHash = await bcrypt.compare(
+        app.clientSecret,
+        app.clientSecretHash,
+      );
+      if (!matchesHash) {
+        throw new NotFoundException(
+          'Client Secret tersimpan tidak cocok dengan hash. Silakan lakukan Rotasi Secret.',
+        );
+      }
+      plaintextSecret = app.clientSecret;
+      const upgradedCiphertext = encryptClientSecret(plaintextSecret, encKey);
+      await this.prisma.clientApp.update({
+        where: { id },
+        data: { clientSecret: upgradedCiphertext },
+      });
+      this.logger.log(
+        `Client Secret legacy untuk aplikasi '${app.clientId}' otomatis dienkripsi ulang dengan AES-256-GCM.`,
+      );
+    }
+
+    this.logger.log(
+      `[AUDIT] Client Secret aplikasi '${app.appName}' (${app.clientId}) diakses oleh ${requestedBy || 'SUPER_ADMIN'}`,
+    );
+
+    return {
+      statusCode: 200,
+      message: 'Client Secret berhasil dibuka',
+      data: {
+        id: app.id,
+        clientId: app.clientId,
+        secretPrefix: app.secretPrefix,
+        clientSecret: plaintextSecret,
+      },
+    };
+  }
+
+  /**
+   * Merotasi Client Secret aplikasi secara aman (disimpan terenkripsi AES-256-GCM)
+   */
+  async rotateClientSecret(id: string) {
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    const rawSecret = `sec_${crypto.randomBytes(24).toString('base64url')}`;
+    const secretPrefix = rawSecret.slice(0, 7);
+    const clientSecretHash = await bcrypt.hash(rawSecret, 10);
+    const encryptedSecret = encryptClientSecret(
+      rawSecret,
+      this.getEncryptionKey(),
+    );
+
+    await this.prisma.clientApp.update({
+      where: { id },
+      data: {
+        clientSecretHash,
+        secretPrefix,
+        clientSecret: encryptedSecret,
+      },
+    });
+
+    this.logger.log(
+      `Client Secret untuk aplikasi '${app.appName}' (${app.clientId}) telah dirotasi`,
+    );
+
+    return {
+      statusCode: 200,
+      message:
+        'Client Secret berhasil dirotasi. Secret baru telah disimpan terenkripsi.',
+      data: {
+        id: app.id,
+        clientId: app.clientId,
+        secretPrefix,
+        clientSecret: rawSecret,
+        secretNotice:
+          'Secret lama sudah tidak berlaku. Secret baru tersimpan terenkripsi dan dapat dilihat oleh Super Admin.',
       },
     };
   }

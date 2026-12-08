@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { authConfig } from './config/auth.config.js';
@@ -21,6 +23,13 @@ import { UserModule } from './modules/user/user.module.js';
       isGlobal: true,
       load: [databaseConfig, gatewayConfig, authConfig],
     }),
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000, // 1 menit
+        limit: parseInt(process.env.RATE_LIMIT_DEFAULT || '120', 10),
+      },
+    ]),
     DatabaseModule,
     PrismaModule,
     AuthModule,
@@ -31,6 +40,12 @@ import { UserModule } from './modules/user/user.module.js';
     AnggaranModule,
   ],
   controllers: [AppController, HealthController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}

@@ -68,7 +68,9 @@ export class KecamatanController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil data master kecamatan dari SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
@@ -129,7 +131,9 @@ export class KecamatanController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil detail kecamatan dari SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );

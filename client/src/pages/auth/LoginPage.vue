@@ -6,7 +6,8 @@ import BaseInput from '@/components/common/BaseInput.vue';
 import BaseButton from '@/components/common/BaseButton.vue';
 import { useAuthStore } from '@/stores/auth.store';
 import authService from '@/services/auth.service';
-import { Mail, Lock, AlertCircle, Info, CheckCircle2 } from 'lucide-vue-next';
+import { Mail, Lock, AlertCircle, CheckCircle2 } from 'lucide-vue-next';
+// import { Info } from 'lucide-vue-next';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -50,10 +51,10 @@ async function handleLogin() {
   }
 }
 
-function fillDefaultAdmin() {
-  identifier.value = 'admin@konselkab.go.id';
-  password.value = 'AdminKonsel2026!';
-}
+// function fillDefaultAdmin() {
+//   identifier.value = 'admin@konselkab.go.id';
+//   password.value = 'AdminKonsel2026!';
+// }
 </script>
 
 <template>
@@ -128,7 +129,7 @@ function fillDefaultAdmin() {
       </form>
 
       <!-- Default Credential Helper (Development Guide) -->
-      <div class="pt-4 border-t border-slate-100">
+      <!-- <div class="pt-4 border-t border-slate-100">
         <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-2">
           <div class="flex items-center justify-between text-slate-700 font-semibold">
             <span class="flex items-center gap-1.5">
@@ -148,7 +149,7 @@ function fillDefaultAdmin() {
             Sandi: AdminKonsel2026!
           </p>
         </div>
-      </div>
+      </div> -->
     </div>
   </AuthLayout>
 </template>

@@ -23,13 +23,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
   ) {
+    const jwtSecret =
+      configService.get<string>('JWT_SECRET') ||
+      configService.get<string>('auth.jwtSecret');
+
+    if (!jwtSecret) {
+      throw new Error(
+        'JWT_SECRET wajib dikonfigurasi di environment (.env) sebelum menjalankan aplikasi.',
+      );
+    }
+
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey:
-        configService.get<string>('JWT_SECRET') ||
-        configService.get<string>('auth.jwtSecret') ||
-        'ksl_gateway_jwt_secret_key_2026_default_fallback',
+      secretOrKey: jwtSecret,
     });
   }
 
@@ -101,7 +108,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         );
       }
 
-      const scopes = app.scopes.map((s) => s.permission.code);
+      if (app.expiresAt && new Date() > app.expiresAt) {
+        throw new UnauthorizedException(
+          'Masa berlaku izin aplikasi eksternal telah habis',
+        );
+      }
+
+      const dbScopes = app.scopes.map((s) => s.permission.code);
+      // Hormati scope terbatas pada token (least privilege): ambil irisan antara token & DB
+      const scopes = Array.isArray(payload.scopes)
+        ? payload.scopes.filter((s) => dbScopes.includes(s))
+        : dbScopes;
       const allowedVillages = app.villageAccess.map((v) => v.kdDesa);
 
       return {

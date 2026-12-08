@@ -48,6 +48,7 @@ export class DesaController {
    * Jika dipanggil oleh aplikasi eksternal, otomatis dibatasi ke daftar desa yang diotorisasi.
    */
   @Get()
+  @RequireVillageAccess({ queryName: 'kd_desa' })
   @RequireScopes('siskeudes:desa:read', 'siskeudes:wilayah:read')
   @ApiExtension('x-scopes', ['siskeudes:desa:read'])
   @ApiOperation({
@@ -100,7 +101,9 @@ export class DesaController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil data master desa dari SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
@@ -162,7 +165,9 @@ export class DesaController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil detail desa dari SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );

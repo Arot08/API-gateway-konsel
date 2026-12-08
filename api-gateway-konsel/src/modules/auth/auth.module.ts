@@ -12,15 +12,22 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        secret:
+      useFactory: (config: ConfigService) => {
+        const secret =
           config.get<string>('JWT_SECRET') ||
-          config.get<string>('auth.jwtSecret') ||
-          'ksl_gateway_jwt_secret_key_2026_default_fallback',
-        signOptions: {
-          expiresIn: (config.get<string>('JWT_EXPIRES_IN') || '15m') as any,
-        },
-      }),
+          config.get<string>('auth.jwtSecret');
+        if (!secret) {
+          throw new Error(
+            'JWT_SECRET wajib dikonfigurasi di environment (.env).',
+          );
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: (config.get<string>('JWT_EXPIRES_IN') || '15m') as any,
+          },
+        };
+      },
     }),
   ],
   controllers: [AuthController, OAuthController],

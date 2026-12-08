@@ -144,6 +144,32 @@ export const applicationsService = {
   },
 
   /**
+   * Membuka/mendekripsi Client Secret utuh (khusus SUPER_ADMIN)
+   * Endpoint: GET /api/v1/applications/:id/reveal-secret
+   */
+  async revealClientSecret(
+    id: string,
+  ): Promise<ApiResponse<{ id: string; clientId: string; secretPrefix: string; clientSecret: string }>> {
+    const response = await apiClient.get<
+      ApiResponse<{ id: string; clientId: string; secretPrefix: string; clientSecret: string }>
+    >(`/api/v1/applications/${encodeURIComponent(id)}/reveal-secret`);
+    return response.data;
+  },
+
+  /**
+   * Merotasi Client Secret aplikasi secara aman (khusus SUPER_ADMIN)
+   * Endpoint: POST /api/v1/applications/:id/rotate-secret
+   */
+  async rotateClientSecret(
+    id: string,
+  ): Promise<ApiResponse<{ id: string; clientId: string; secretPrefix: string; clientSecret: string; secretNotice: string }>> {
+    const response = await apiClient.post<
+      ApiResponse<{ id: string; clientId: string; secretPrefix: string; clientSecret: string; secretNotice: string }>
+    >(`/api/v1/applications/${encodeURIComponent(id)}/rotate-secret`);
+    return response.data;
+  },
+
+  /**
    * Memperbarui cakupan izin / scope API aplikasi eksternal
    * Endpoint: PUT /api/v1/applications/:id/scopes
    */

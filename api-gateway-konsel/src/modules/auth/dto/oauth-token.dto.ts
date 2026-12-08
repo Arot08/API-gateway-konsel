@@ -13,7 +13,7 @@ export class OAuthTokenDto {
   grant_type!: string;
 
   @ApiProperty({
-    example: 'demo_desa_lapoa',
+    example: 'ksl_app_xxxxxxxx',
     description: 'Client ID resmi aplikasi yang terdaftar di API Gateway',
   })
   @IsNotEmpty({ message: 'client_id wajib diisi' })
@@ -21,7 +21,7 @@ export class OAuthTokenDto {
   client_id!: string;
 
   @ApiProperty({
-    example: 'secret_desa_lapoa_2026',
+    example: 'sec_xxxxxxxxxxxxxxxxxxxxxxxx',
     description: 'Client Secret rahasia aplikasi',
   })
   @IsNotEmpty({ message: 'client_secret wajib diisi' })

@@ -28,8 +28,10 @@ export class GatewayModule implements NestModule {
               expressRes.status(503).json({
                 statusCode: 503,
                 error: 'Service Unavailable',
-                message: `Layanan microservice di target ${route.target} sedang tidak dapat dijangkau.`,
-                detail: err.message,
+                message: 'Layanan upstream sedang tidak dapat dijangkau.',
+                ...(process.env.NODE_ENV !== 'production'
+                  ? { detail: err.message }
+                  : {}),
               });
             }
           },

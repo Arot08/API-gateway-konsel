@@ -37,10 +37,10 @@ export class CreateUserDto {
 
   @ApiProperty({
     example: 'PasswordKuat2026!',
-    description: 'Kata sandi minimal 6 karakter',
+    description: 'Kata sandi minimal 8 karakter',
   })
   @IsNotEmpty({ message: 'Kata sandi tidak boleh kosong' })
-  @MinLength(6, { message: 'Kata sandi minimal 6 karakter' })
+  @MinLength(8, { message: 'Kata sandi minimal 8 karakter' })
   @IsString()
   password!: string;
 

@@ -7,6 +7,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from '../../common/decorators/require-permissions.decorator.js';
 import { AuthService } from './auth.service.js';
@@ -18,6 +19,7 @@ export class OAuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('token')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -39,10 +41,8 @@ export class OAuthController {
       'Aplikasi belum disetujui (PENDING) atau IP pengirim tidak ada di whitelist',
   })
   async issueToken(@Body() oauthDto: OAuthTokenDto, @Req() req: Request) {
-    const clientIp =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-      req.socket.remoteAddress ||
-      req.ip;
+    // Gunakan req.ip (mengikuti konfigurasi Express trust proxy yang aman, bukan membaca X-Forwarded-For mentah)
+    const clientIp = req.ip || req.socket.remoteAddress;
 
     return this.authService.issueOAuthToken(oauthDto, clientIp);
   }

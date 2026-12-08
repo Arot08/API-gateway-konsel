@@ -31,6 +31,8 @@ export interface ClientApplication {
   organization: string | null;
   clientId: string;
   secretPrefix: string;
+  maskedSecret?: string;
+  canRevealSecret?: boolean;
   clientSecret?: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
   rateLimitPerMinute: number;
@@ -40,7 +42,7 @@ export interface ClientApplication {
   ipWhitelists?: ClientAppIp[];
   villageAccess?: ClientAppVillageAccess[];
   allowedVillages?: string[];
-  scopes?: ClientAppScope[];
+  scopes?: (ClientAppScope | string)[];
 }
 
 export interface CreateApplicationPayload {

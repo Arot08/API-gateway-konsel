@@ -16,6 +16,8 @@ import {
   EyeOff,
   Copy,
   Check,
+  Loader2,
+  RotateCcw,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -27,24 +29,75 @@ const error = ref<string | null>(null);
 const copiedClientId = ref<string | null>(null);
 const copiedSecret = ref<string | null>(null);
 
-// State toggle show/hide secret
+// State toggle show/hide secret + cache hasil dekripsi on-demand (hanya di memori sesi browser)
 const revealedSecrets = ref<Set<string>>(new Set());
+const decryptedSecretMap = ref<Record<string, string>>({});
+const loadingSecretIds = ref<Set<string>>(new Set());
+const rotatingSecretId = ref<string | null>(null);
 
 const isAllRevealed = computed(() => {
-  return applications.value.length > 0 && revealedSecrets.value.size === applications.value.length;
+  const revealable = applications.value.filter((a) => a.canRevealSecret !== false);
+  return (
+    revealable.length > 0 &&
+    revealable.every((a) => revealedSecrets.value.has(a.id))
+  );
 });
 
 const columns: TableColumn[] = [
   { key: 'appName', label: 'Nama Aplikasi' },
-  { key: 'clientId', label: 'Client ID', width: '220px' },
-  { key: 'clientSecret', label: 'Client Secret', width: '250px' },
+  { key: 'clientId', label: 'Client ID', width: '210px' },
+  { key: 'clientSecret', label: 'Client Secret', width: '340px' },
   { key: 'scopes', label: 'Scopes Terdaftar' },
-  { key: 'status', label: 'Status', width: '130px' },
+  { key: 'status', label: 'Status', width: '125px' },
   { key: 'actions', label: 'Aksi', width: '110px' },
 ];
 
-function getSecretValue(item: any): string {
-  return item.clientSecret || item.secretPrefix || '';
+function getRevealedSecretValue(item: Record<string, any>): string {
+  return decryptedSecretMap.value[item.id] || item.clientSecret || '';
+}
+
+function getMaskedDisplay(item: Record<string, any>): string {
+  return item.maskedSecret || `${item.secretPrefix || 'sec_'}••••••••••••••••••••••••`;
+}
+
+function formatScopeLabel(scope: any): string {
+  if (typeof scope === 'string') return scope;
+  return scope?.permission?.code || `Scope #${scope?.permissionId ?? '-'}`;
+}
+
+async function fetchDecryptedSecret(appId: string): Promise<string | null> {
+  if (decryptedSecretMap.value[appId]) {
+    return decryptedSecretMap.value[appId];
+  }
+
+  const nextLoading = new Set(loadingSecretIds.value);
+  nextLoading.add(appId);
+  loadingSecretIds.value = nextLoading;
+
+  try {
+    const res = await applicationsService.revealClientSecret(appId);
+    const fullSecret = res.data?.clientSecret;
+    if (fullSecret) {
+      decryptedSecretMap.value = {
+        ...decryptedSecretMap.value,
+        [appId]: fullSecret,
+      };
+      return fullSecret;
+    }
+    return null;
+  } catch (err: any) {
+    notification.error(
+      'Gagal Membuka Secret',
+      err?.response?.data?.message ||
+        err?.message ||
+        'Hanya SUPER_ADMIN yang dapat membuka Client Secret utuh.',
+    );
+    return null;
+  } finally {
+    const doneLoading = new Set(loadingSecretIds.value);
+    doneLoading.delete(appId);
+    loadingSecretIds.value = doneLoading;
+  }
 }
 
 async function loadCredentials() {
@@ -53,6 +106,9 @@ async function loadCredentials() {
   try {
     const res = await applicationsService.getApplications();
     applications.value = res.data || [];
+    // Bersihkan tampilan secret saat reload agar selalu aman
+    revealedSecrets.value = new Set();
+    decryptedSecretMap.value = {};
   } catch (err: any) {
     error.value = err?.message || 'Gagal memuat kredensial aplikasi.';
   } finally {
@@ -69,9 +125,12 @@ function copyClientId(clientId: string) {
   }, 2000);
 }
 
-function copySecret(item: any) {
-  const secret = getSecretValue(item);
-  navigator.clipboard.writeText(secret);
+async function copySecret(item: Record<string, any>) {
+  const secret =
+    getRevealedSecretValue(item) || (await fetchDecryptedSecret(item.id));
+  if (!secret) return;
+
+  await navigator.clipboard.writeText(secret);
   copiedSecret.value = item.id;
   notification.success('Tersalin ke Clipboard', 'Client Secret utuh telah disalin.');
   setTimeout(() => {
@@ -79,26 +138,94 @@ function copySecret(item: any) {
   }, 2000);
 }
 
-function toggleSecretVisibility(appId: string) {
+async function toggleSecretVisibility(appId: string) {
   const next = new Set(revealedSecrets.value);
   if (next.has(appId)) {
     next.delete(appId);
-  } else {
-    next.add(appId);
+    revealedSecrets.value = next;
+    return;
   }
+
+  const secret = await fetchDecryptedSecret(appId);
+  if (secret) {
+    next.add(appId);
+    revealedSecrets.value = next;
+  }
+}
+
+async function handleRotateSecret(item: Record<string, any>) {
+  if (
+    !confirm(
+      `Rotasi Client Secret untuk '${item.appName}'? Secret lama akan segera tidak berlaku.`,
+    )
+  ) {
+    return;
+  }
+
+  rotatingSecretId.value = item.id;
+  try {
+    const res = await applicationsService.rotateClientSecret(item.id);
+    const newSecret = res.data?.clientSecret;
+    if (newSecret) {
+      decryptedSecretMap.value = {
+        ...decryptedSecretMap.value,
+        [item.id]: newSecret,
+      };
+      const next = new Set(revealedSecrets.value);
+      next.add(item.id);
+      revealedSecrets.value = next;
+
+      // Perbarui status canRevealSecret & prefix di list lokal
+      applications.value = applications.value.map((a) =>
+        a.id === item.id
+          ? {
+              ...a,
+              secretPrefix: res.data.secretPrefix,
+              maskedSecret: `${res.data.secretPrefix}************************`,
+              canRevealSecret: true,
+            }
+          : a,
+      );
+      notification.success(
+        'Secret Berhasil Dirotasi',
+        'Client Secret baru telah dibuat, dienkripsi AES-256-GCM, dan ditampilkan.',
+      );
+    }
+  } catch (err: any) {
+    notification.error(
+      'Gagal Rotasi Secret',
+      err?.response?.data?.message || err?.message || 'Tidak dapat merotasi Client Secret.',
+    );
+  } finally {
+    rotatingSecretId.value = null;
+  }
+}
+
+async function toggleAllSecrets() {
+  if (isAllRevealed.value) {
+    revealedSecrets.value = new Set();
+    return;
+  }
+
+  const revealable = applications.value.filter((a) => a.canRevealSecret !== false);
+  const next = new Set(revealedSecrets.value);
+  await Promise.all(
+    revealable.map(async (app) => {
+      const secret = await fetchDecryptedSecret(app.id);
+      if (secret) {
+        next.add(app.id);
+      }
+    }),
+  );
   revealedSecrets.value = next;
 }
 
-function toggleAllSecrets() {
-  if (isAllRevealed.value) {
-    revealedSecrets.value = new Set();
-  } else {
-    revealedSecrets.value = new Set(applications.value.map((a) => a.id));
-  }
+function isSecretRevealed(appId: string): boolean {
+  return revealedSecrets.value.has(appId) && Boolean(decryptedSecretMap.value[appId]);
 }
 
-function isSecretRevealed(appId: string): boolean {
-  return revealedSecrets.value.has(appId);
+function isSecretLoading(appId: string): boolean {
+  return loadingSecretIds.value.has(appId);
 }
 
 onMounted(() => {
@@ -162,7 +289,7 @@ onMounted(() => {
             Standar Keamanan Rahasia Kredensial:
           </p>
           <p class="leading-relaxed">
-            Client Secret tersimpan di database dan dapat dilihat oleh Super Admin melalui tombol toggle mata. Jangan membagikan Client Secret melalui saluran publik yang tidak terenkripsi.
+            Client Secret disimpan terenkripsi menggunakan <strong>AES-256-GCM</strong> di database dan hanya didekripsi secara <em>on-demand</em> oleh <strong>SUPER_ADMIN</strong> saat tombol mata/salin ditekan (tercatat di log audit). Jangan membagikan Client Secret melalui saluran publik yang tidak terenkripsi.
           </p>
         </div>
       </div>
@@ -245,32 +372,37 @@ onMounted(() => {
             </div>
           </template>
 
-          <!-- Cell: Client Secret (dengan Toggle Mata & Tombol Salin) -->
+          <!-- Cell: Client Secret (Enkripsi AES-256-GCM dengan Reveal On-Demand, Salin & Rotasi) -->
           <template #cell(clientSecret)="{ item }">
             <div class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2 py-1 rounded font-mono text-xs max-w-full">
               <!-- Masked atau Tampil Utuh Keseluruhan -->
               <span
                 :class="[
-                  'transition-all duration-150 truncate max-w-[170px]',
+                  'transition-all duration-150',
                   isSecretRevealed(item.id)
-                    ? 'font-bold text-slate-800'
-                    : 'text-slate-400 tracking-wider select-none'
+                    ? 'font-bold text-slate-800 select-all break-all'
+                    : 'text-slate-400 tracking-wider select-none truncate max-w-[190px]'
                 ]"
-                :title="isSecretRevealed(item.id) ? getSecretValue(item) : 'Secret disamarkan'"
+                :title="isSecretRevealed(item.id) ? getRevealedSecretValue(item) : 'Secret terenkripsi (klik ikon mata untuk membuka)'"
               >
-                {{ isSecretRevealed(item.id) ? getSecretValue(item) : '••••••••••••••••••••••••' }}
+                {{ isSecretRevealed(item.id) ? getRevealedSecretValue(item) : getMaskedDisplay(item) }}
               </span>
 
               <div class="flex items-center gap-1 ml-auto border-l border-slate-200 pl-1.5 shrink-0">
-                <!-- Toggle Visibility Button -->
+                <!-- Toggle Visibility Button (On-Demand Decrypt) -->
                 <button
                   type="button"
-                  class="text-slate-400 hover:text-slate-700 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
-                  :title="isSecretRevealed(item.id) ? 'Sembunyikan Secret' : 'Tampilkan Secret Utuh'"
+                  :disabled="isSecretLoading(item.id)"
+                  class="text-slate-400 hover:text-slate-700 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                  :title="isSecretRevealed(item.id) ? 'Sembunyikan Secret' : 'Dekripsi & Tampilkan Secret Utuh'"
                   @click.stop="toggleSecretVisibility(item.id)"
                 >
+                  <Loader2
+                    v-if="isSecretLoading(item.id)"
+                    class="w-3.5 h-3.5 animate-spin text-indigo-600"
+                  />
                   <EyeOff
-                    v-if="isSecretRevealed(item.id)"
+                    v-else-if="isSecretRevealed(item.id)"
                     class="w-3.5 h-3.5 text-slate-600"
                   />
                   <Eye
@@ -282,7 +414,8 @@ onMounted(() => {
                 <!-- Copy Secret Button -->
                 <button
                   type="button"
-                  class="text-slate-400 hover:text-blue-600 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                  :disabled="isSecretLoading(item.id)"
+                  class="text-slate-400 hover:text-blue-600 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
                   title="Salin Client Secret Utuh"
                   @click.stop="copySecret(item)"
                 >
@@ -291,6 +424,24 @@ onMounted(() => {
                     class="w-3.5 h-3.5 text-emerald-600"
                   />
                   <Copy
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </button>
+
+                <!-- Rotate Secret Button -->
+                <button
+                  type="button"
+                  :disabled="rotatingSecretId === item.id"
+                  class="text-slate-400 hover:text-amber-600 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                  title="Rotasi / Terbitkan Ulang Client Secret"
+                  @click.stop="handleRotateSecret(item)"
+                >
+                  <Loader2
+                    v-if="rotatingSecretId === item.id"
+                    class="w-3.5 h-3.5 animate-spin text-amber-600"
+                  />
+                  <RotateCcw
                     v-else
                     class="w-3.5 h-3.5"
                   />
@@ -306,11 +457,11 @@ onMounted(() => {
               class="flex flex-wrap gap-1"
             >
               <span
-                v-for="s in item.scopes"
-                :key="s.id"
+                v-for="(s, idx) in item.scopes"
+                :key="typeof s === 'string' ? s : (s.id || idx)"
                 class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200"
               >
-                {{ s.permission?.code || `Scope #${s.permissionId}` }}
+                {{ formatScopeLabel(s) }}
               </span>
             </div>
             <span

@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   Min,
 } from 'class-validator';
 
@@ -33,6 +34,7 @@ export class CreateApplicationDto {
   @IsOptional()
   @IsInt()
   @Min(10)
+  @Max(1000)
   rateLimitPerMinute?: number;
 
   @ApiPropertyOptional({
@@ -42,6 +44,7 @@ export class CreateApplicationDto {
   })
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   villageCodes?: string[];
 
   @ApiPropertyOptional({
@@ -50,6 +53,7 @@ export class CreateApplicationDto {
   })
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   scopes?: string[];
 
   @ApiPropertyOptional({
@@ -59,6 +63,7 @@ export class CreateApplicationDto {
   })
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   whitelistedIps?: string[];
 }
 

@@ -69,7 +69,9 @@ export class ReferensiController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil data dari database SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );

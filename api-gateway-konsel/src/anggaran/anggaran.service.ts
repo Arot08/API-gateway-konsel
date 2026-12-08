@@ -78,7 +78,7 @@ export class AnggaranService {
 
     // Jika aplikasi desa eksternal dibatasi wewenangnya, otomatis level DESA
     const isRestrictedVillage =
-      allowedVillages && !allowedVillages.includes('*');
+      Array.isArray(allowedVillages) && !allowedVillages.includes('*');
     if (isRestrictedVillage || query.kd_desa) {
       level = TingkatWilayahEnum.DESA;
     } else if (query.kd_kec && !query.level) {
@@ -112,7 +112,10 @@ export class AnggaranService {
     // Bangun query agregasi berdasarkan level wilayah
     let items: PaguWilayahItemDto[] = [];
 
-    if (level === TingkatWilayahEnum.DESA) {
+    // Fail-closed: jika aplikasi eksternal dibatasi namun tidak punya desa yang diotorisasi
+    if (isRestrictedVillage && allowedVillages.length === 0) {
+      items = [];
+    } else if (level === TingkatWilayahEnum.DESA) {
       items = await this.queryLevelDesa({
         dbPrefix,
         tahun,
@@ -200,25 +203,29 @@ export class AnggaranService {
       params.sumberDana = sumberDana;
     }
 
-    let items = await this.queryKegiatanRaw({
-      dbPrefix,
-      tahun,
-      sumberDanaFilterAngg,
-      sumberDanaFilterSpp,
-      params,
-      query,
-    });
+    const isRestrictedVillage =
+      Array.isArray(allowedVillages) && !allowedVillages.includes('*');
 
-    // Filter hak akses desa
-    if (
-      allowedVillages &&
-      allowedVillages.length > 0 &&
-      !allowedVillages.includes('*')
-    ) {
-      const allowedSet = new Set(allowedVillages.map(normalizeVillageCode));
-      items = items.filter((item) =>
-        allowedSet.has(normalizeVillageCode(item.kdDesa || '')),
-      );
+    let items: KegiatanApbdesItemDto[] = [];
+    if (isRestrictedVillage && allowedVillages.length === 0) {
+      items = [];
+    } else {
+      items = await this.queryKegiatanRaw({
+        dbPrefix,
+        tahun,
+        sumberDanaFilterAngg,
+        sumberDanaFilterSpp,
+        params,
+        query,
+      });
+
+      // Filter hak akses desa (fail-closed)
+      if (isRestrictedVillage) {
+        const allowedSet = new Set(allowedVillages.map(normalizeVillageCode));
+        items = items.filter((item) =>
+          allowedSet.has(normalizeVillageCode(item.kdDesa || '')),
+        );
+      }
     }
 
     // Hitung ringkasan total
@@ -684,7 +691,7 @@ export class AnggaranService {
       };
     });
 
-    if (allowedVillages && allowedVillages.length > 0) {
+    if (Array.isArray(allowedVillages) && !allowedVillages.includes('*')) {
       const allowedSet = new Set(allowedVillages.map(normalizeVillageCode));
       mapped = mapped.filter((item) =>
         allowedSet.has(normalizeVillageCode(item.kdDesa || '')),

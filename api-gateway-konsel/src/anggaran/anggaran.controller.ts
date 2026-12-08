@@ -17,6 +17,7 @@ import {
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { RequireScopes } from '../common/decorators/require-permissions.decorator.js';
+import { RequireVillageAccess } from '../common/decorators/require-village.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { ScopesGuard } from '../common/guards/scopes.guard.js';
 import { VillageAccessGuard } from '../common/guards/village-access.guard.js';
@@ -33,6 +34,7 @@ import {
 @ApiTags('Pagu & Anggaran APBDes')
 @ApiBearerAuth('JWT-Auth')
 @UseGuards(JwtAuthGuard, ScopesGuard, VillageAccessGuard)
+@RequireVillageAccess({ queryName: 'kd_desa' })
 @Controller('siskeudes/api/v1/anggaran')
 export class AnggaranController {
   private readonly logger = new Logger(AnggaranController.name);
@@ -89,7 +91,9 @@ export class AnggaranController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil data pagu anggaran APBDes dari database SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
@@ -144,7 +148,9 @@ export class AnggaranController {
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: 'Gagal mengambil daftar kegiatan APBDes dari database SQL Server',
-          error: error instanceof Error ? error.message : String(error),
+          ...(process.env.NODE_ENV !== 'production'
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );

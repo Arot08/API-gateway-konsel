@@ -322,6 +322,14 @@ export class UserService implements OnModuleInit {
       },
     });
 
+    // Cabut seluruh refresh token aktif jika kata sandi diubah atau akun dinonaktifkan
+    if (dto.password || dto.isActive === false) {
+      await this.prisma.refreshToken.updateMany({
+        where: { userId: id, isRevoked: false },
+        data: { isRevoked: true },
+      });
+    }
+
     return {
       statusCode: 200,
       message: 'Data pengguna berhasil diperbarui',
@@ -341,15 +349,47 @@ export class UserService implements OnModuleInit {
    * Mengubah status aktif/nonaktif pengguna
    */
   async toggleStatus(id: string, dto: UpdateUserStatusDto) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        roles: {
+          include: {
+            role: true,
+          },
+        },
+      },
+    });
     if (!user) {
       throw new NotFoundException(`Pengguna dengan ID ${id} tidak ditemukan`);
+    }
+
+    // Cegah penonaktifan satu-satunya SUPER_ADMIN yang masih aktif
+    if (!dto.isActive && user.roles.some((r) => r.role.name === 'SUPER_ADMIN')) {
+      const activeSuperAdmins = await this.prisma.userRole.count({
+        where: {
+          role: { name: 'SUPER_ADMIN' },
+          user: { isActive: true },
+        },
+      });
+      if (activeSuperAdmins <= 1 && user.isActive) {
+        throw new BadRequestException(
+          'Tidak dapat menonaktifkan satu-satunya akun SUPER_ADMIN yang aktif di sistem',
+        );
+      }
     }
 
     const updated = await this.prisma.user.update({
       where: { id },
       data: { isActive: dto.isActive },
     });
+
+    // Cabut seluruh refresh token aktif jika akun dinonaktifkan
+    if (!dto.isActive) {
+      await this.prisma.refreshToken.updateMany({
+        where: { userId: id, isRevoked: false },
+        data: { isRevoked: true },
+      });
+    }
 
     return {
       statusCode: 200,

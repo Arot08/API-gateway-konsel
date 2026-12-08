@@ -3,7 +3,7 @@ import { IsNotEmpty, IsString, MinLength } from 'class-validator';
 
 export class LoginDto {
   @ApiProperty({
-    example: 'admin@konselkab.go.id',
+    example: 'user@example.go.id',
     description: 'Email atau Username akun pengguna dashboard',
   })
   @IsNotEmpty({ message: 'Email atau username tidak boleh kosong' })
@@ -11,7 +11,7 @@ export class LoginDto {
   identifier!: string;
 
   @ApiProperty({
-    example: 'AdminKonsel2026!',
+    example: '********',
     description: 'Kata sandi akun pengguna dashboard',
   })
   @IsNotEmpty({ message: 'Password tidak boleh kosong' })

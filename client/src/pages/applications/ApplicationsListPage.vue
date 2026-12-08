@@ -10,7 +10,10 @@ import BaseModal from '@/components/common/BaseModal.vue';
 import VillageSelector from '@/components/applications/VillageSelector.vue';
 import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import applicationsService from '@/services/applications.service';
+import organizationService from '@/services/organization.service';
+import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
+import type { OrganizationOption } from '@/types/organization.types';
 import {
   type ClientApplication,
   type CreateApplicationPayload,
@@ -18,10 +21,31 @@ import {
   type GatewayApiDefinition,
   GATEWAY_API_CATALOG,
 } from '@/types/application.types';
-import { Search, Plus, Eye, RefreshCw, Copy, Check, AlertTriangle } from 'lucide-vue-next';
+import { Search, Plus, Eye, RefreshCw, Copy, Check, AlertTriangle, Trash2 } from 'lucide-vue-next';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const notification = useNotificationStore();
+
+const canCreateApp = computed(() => authStore.can('applications', 'create'));
+const organizationOptions = ref<OrganizationOption[]>([]);
+
+function canDeleteApp(app: Record<string, any>): boolean {
+  return authStore.canAccessRecord('applications', 'delete', app);
+}
+
+async function handleDeleteApp(app: Record<string, any>) {
+  if (!confirm(`Yakin ingin menghapus aplikasi '${app.appName}' (${app.clientId})?`)) {
+    return;
+  }
+  try {
+    await applicationsService.deleteApplication(app.id);
+    notification.success('Aplikasi Dihapus', `Aplikasi '${app.appName}' berhasil dihapus.`);
+    await loadApplications();
+  } catch (err: any) {
+    notification.error('Gagal Menghapus Aplikasi', err?.message || 'Tidak dapat menghapus aplikasi.');
+  }
+}
 
 // State List
 const applications = ref<ClientApplication[]>([]);
@@ -38,6 +62,7 @@ const formError = ref<string | null>(null);
 const form = ref<{
   appName: string;
   organization: string;
+  organizationId: string;
   rateLimitPerMinute: number;
   whitelistedIps: string;
   villageCodes: string[];
@@ -45,6 +70,7 @@ const form = ref<{
 }>({
   appName: '',
   organization: '',
+  organizationId: authStore.user?.organizationId || '',
   rateLimitPerMinute: 60,
   whitelistedIps: '127.0.0.1',
   villageCodes: ['01.2003'],
@@ -72,11 +98,13 @@ async function loadApplications() {
   loading.value = true;
   error.value = null;
   try {
-    const [res, catalog] = await Promise.all([
+    const [res, catalog, orgOpts] = await Promise.all([
       applicationsService.getApplications(),
       applicationsService.getApiCatalogFromSwagger(),
+      organizationService.getOptions().catch(() => [] as OrganizationOption[]),
     ]);
     applications.value = res.data || [];
+    organizationOptions.value = orgOpts;
     if (catalog && catalog.length > 0) {
       apiCatalog.value = catalog;
     }
@@ -122,6 +150,7 @@ async function handleRegister() {
   const payload: CreateApplicationPayload = {
     appName: form.value.appName.trim(),
     organization: form.value.organization.trim() || undefined,
+    organizationId: form.value.organizationId || undefined,
     rateLimitPerMinute: Number(form.value.rateLimitPerMinute) || 60,
     whitelistedIps: ips,
     villageCodes: villages,
@@ -194,6 +223,7 @@ onMounted(() => {
             Muat Ulang
           </BaseButton>
           <BaseButton
+            v-if="canCreateApp"
             variant="primary"
             size="sm"
             @click="showRegisterModal = true"
@@ -279,14 +309,25 @@ onMounted(() => {
           </template>
 
           <template #cell(actions)="{ item }">
-            <BaseButton
-              variant="outline"
-              size="sm"
-              @click="router.push(`/applications/${item.id}`)"
-            >
-              <Eye class="w-3.5 h-3.5" />
-              Detail
-            </BaseButton>
+            <div class="flex items-center gap-1.5">
+              <BaseButton
+                variant="outline"
+                size="sm"
+                @click="router.push(`/applications/${item.id}`)"
+              >
+                <Eye class="w-3.5 h-3.5" />
+                Detail
+              </BaseButton>
+              <BaseButton
+                v-if="canDeleteApp(item)"
+                variant="danger"
+                size="sm"
+                title="Hapus Aplikasi"
+                @click="handleDeleteApp(item)"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </BaseButton>
+            </div>
           </template>
         </DataTable>
       </BaseCard>
@@ -318,12 +359,34 @@ onMounted(() => {
             placeholder="contoh: Portal Desa Lapoa"
             required
           />
-          <BaseInput
-            v-model="form.organization"
-            label="Instansi / Pemerintah Desa"
-            placeholder="contoh: Pemerintah Desa Lapoa / Kec. Tinanggea"
-          />
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1.5">
+              Master Organisasi / OPD Pemilik
+            </label>
+            <select
+              v-model="form.organizationId"
+              class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            >
+              <option value="">
+                -- Pilih Organisasi (atau isi manual di bawah) --
+              </option>
+              <option
+                v-for="org in organizationOptions"
+                :key="org.id"
+                :value="org.id"
+              >
+                [{{ org.code }}] {{ org.name }}
+              </option>
+            </select>
+          </div>
         </div>
+
+        <BaseInput
+          v-if="!form.organizationId"
+          v-model="form.organization"
+          label="Nama Instansi / Pemerintah Desa (Manual)"
+          placeholder="contoh: Pemerintah Desa Lapoa / Kec. Tinanggea"
+        />
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <BaseInput

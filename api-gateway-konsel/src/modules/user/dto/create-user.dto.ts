@@ -54,6 +54,14 @@ export class CreateUserDto {
   roleId!: number;
 
   @ApiPropertyOptional({
+    example: 'uuid-organisasi',
+    description: 'ID Master Organisasi / OPD milik pengguna (opsional)',
+  })
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
+
+  @ApiPropertyOptional({
     example: true,
     default: true,
     description: 'Status akun aktif atau nonaktif',

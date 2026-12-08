@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -8,6 +9,15 @@ import {
 import { ConfigService } from '@nestjs/config';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
+import {
+  assertRecordScope,
+  buildOwnershipWhere,
+  hasActionPermission,
+  isSuperAdmin,
+  resolveBestScope,
+  resolveScope,
+  type AuthenticatedDashboardUser,
+} from '../../common/utils/permission-scope.util.js';
 import {
   decryptClientSecret,
   encryptClientSecret,
@@ -18,8 +28,9 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { AddIpWhitelistDto, UpdateIpWhitelistDto } from './dto/add-ip.dto.js';
 import { UpdateVillageAccessDto } from './dto/add-village.dto.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
-import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
+import { UpdateApplicationDto } from './dto/update-application.dto.js';
 import { UpdateApplicationScopesDto } from './dto/update-scopes.dto.js';
+import { UpdateApplicationStatusDto } from './dto/update-status.dto.js';
 
 @Injectable()
 export class ApplicationService {
@@ -60,14 +71,26 @@ export class ApplicationService {
   /**
    * Mendaftarkan aplikasi eksternal baru (Default Status: PENDING)
    */
-  async registerApplication(dto: CreateApplicationDto) {
+  async registerApplication(
+    dto: CreateApplicationDto,
+    actor?: AuthenticatedDashboardUser | null,
+  ) {
+    // Jika dipanggil oleh pengguna dashboard yang login, cek izin applications:create
+    if (actor && actor.type === 'DASHBOARD_USER') {
+      if (!hasActionPermission(actor, 'applications:create')) {
+        throw new ForbiddenException(
+          'Anda tidak memiliki izin untuk mendaftarkan aplikasi baru.',
+        );
+      }
+    }
+
     // Generate Client ID unik (contoh: ksl_app_a1b2c3d4)
     const rawId = crypto.randomBytes(4).toString('hex');
     const clientId = `ksl_app_${rawId}`;
 
     // Generate Client Secret acak berkekuatan tinggi (32 bytes base64url)
     const rawSecret = `sec_${crypto.randomBytes(24).toString('base64url')}`;
-    const secretPrefix = rawSecret.slice(0, 7); // 'sec_abc...'
+    const secretPrefix = rawSecret.slice(0, 7);
 
     // Hash secret dengan Bcrypt
     const clientSecretHash = await bcrypt.hash(rawSecret, 10);
@@ -77,11 +100,44 @@ export class ApplicationService {
       new Set((dto.villageCodes || []).map(normalizeVillageCode).filter(Boolean)),
     );
 
-    // Larang permintaan akses wildcard (*) pada pendaftaran publik; hanya admin yang boleh menetapkan '*'
-    if (normalizedVillages.includes('*')) {
+    // Larang permintaan akses wildcard (*) kecuali oleh user dengan scope 'all'
+    const canAssignWildcard =
+      actor &&
+      actor.type === 'DASHBOARD_USER' &&
+      resolveScope(actor, 'applications', 'read') === 'all';
+    if (normalizedVillages.includes('*') && !canAssignWildcard) {
       throw new BadRequestException(
-        'Akses wildcard (*) tidak dapat diajukan lewat registrasi publik. Hubungi Admin Dashboard.',
+        'Akses wildcard (*) hanya dapat diberikan oleh administrator berwenang.',
       );
+    }
+
+    // Tentukan kepemilikan organisasi & pembuat
+    let resolvedOrgId: string | null = null;
+    let resolvedOrgName: string | null = dto.organization?.trim() || null;
+    const createdByUserId =
+      actor && actor.type === 'DASHBOARD_USER' ? actor.id : null;
+
+    if (actor && actor.type === 'DASHBOARD_USER') {
+      const canChooseAnyOrg =
+        isSuperAdmin(actor) ||
+        resolveScope(actor, 'applications', 'read') === 'all';
+
+      const requestedOrgId = dto.organizationId?.trim() || null;
+      if (canChooseAnyOrg && requestedOrgId) {
+        const org = await this.prisma.organization.findUnique({
+          where: { id: requestedOrgId },
+        });
+        if (!org) {
+          throw new NotFoundException(
+            `Organisasi dengan ID '${requestedOrgId}' tidak ditemukan`,
+          );
+        }
+        resolvedOrgId = org.id;
+        resolvedOrgName = org.name;
+      } else if (actor.organizationId) {
+        resolvedOrgId = actor.organizationId;
+        resolvedOrgName = actor.organizationName || resolvedOrgName;
+      }
     }
 
     // Cari permissions id untuk scopes yang diajukan
@@ -90,7 +146,7 @@ export class ApplicationService {
       where: { code: { in: requestedScopes } },
     });
 
-    // Enkripsi Client Secret menggunakan AES-256-GCM agar aman di database namun dapat dibuka oleh SUPER_ADMIN
+    // Enkripsi Client Secret menggunakan AES-256-GCM
     const encryptedSecret = encryptClientSecret(
       rawSecret,
       this.getEncryptionKey(),
@@ -98,13 +154,15 @@ export class ApplicationService {
 
     const app = await this.prisma.clientApp.create({
       data: {
-        appName: dto.appName,
-        organization: dto.organization || null,
+        appName: dto.appName.trim(),
+        organization: resolvedOrgName,
+        organizationId: resolvedOrgId,
+        createdByUserId,
         clientId,
         clientSecretHash,
         secretPrefix,
-        clientSecret: encryptedSecret, // Disimpan dalam format terenkripsi AES-256-GCM (enc:v1:...)
-        status: 'PENDING', // Wajib melalui persetujuan admin dashboard
+        clientSecret: encryptedSecret,
+        status: 'PENDING',
         rateLimitPerMinute: dto.rateLimitPerMinute || 60,
         villageAccess: {
           create: normalizedVillages.map((kdDesa) => ({
@@ -124,6 +182,8 @@ export class ApplicationService {
         },
       },
       include: {
+        org: { select: { id: true, code: true, name: true, type: true } },
+        createdBy: { select: { id: true, fullName: true, username: true } },
         villageAccess: true,
         scopes: {
           include: {
@@ -145,12 +205,16 @@ export class ApplicationService {
       data: {
         id: app.id,
         appName: app.appName,
-        organization: app.organization,
+        organization: app.org?.name || app.organization,
+        organizationId: app.organizationId,
+        org: app.org,
+        createdByUserId: app.createdByUserId,
+        createdBy: app.createdBy,
         status: app.status,
         clientId: app.clientId,
-        clientSecret: rawSecret, // DITAMPILKAN HANYA SATU KALI INI SAJA!
+        clientSecret: rawSecret,
         secretNotice:
-          'PENTING: Simpan client_secret ini sekarang. Nilai secret tidak akan ditampilkan lagi demi keamanan.',
+          'PENTING: Simpan client_secret ini sekarang. Secret tersimpan terenkripsi AES-256-GCM di database.',
         rateLimitPerMinute: app.rateLimitPerMinute,
         allowedVillages: app.villageAccess.map((v) => v.kdDesa),
         scopes: app.scopes.map((s) => s.permission.code),
@@ -161,11 +225,21 @@ export class ApplicationService {
   }
 
   /**
-   * Menampilkan daftar seluruh aplikasi terdaftar (untuk Admin Dashboard)
+   * Menampilkan daftar aplikasi sesuai cakupan scope user (own / org / all)
    */
-  async listApplications() {
+  async listApplications(actor: AuthenticatedDashboardUser) {
+    const scope = resolveBestScope(actor, [
+      ['applications', 'read'],
+      ['whitelist', 'read'],
+      ['credentials', 'read'],
+    ]);
+    const where = buildOwnershipWhere(scope, actor);
+
     const apps = await this.prisma.clientApp.findMany({
+      where,
       include: {
+        org: { select: { id: true, code: true, name: true, type: true } },
+        createdBy: { select: { id: true, fullName: true, username: true } },
         villageAccess: true,
         scopes: {
           include: {
@@ -180,10 +254,15 @@ export class ApplicationService {
     return {
       statusCode: 200,
       total: apps.length,
+      scope,
       data: apps.map((app) => ({
         id: app.id,
         appName: app.appName,
-        organization: app.organization,
+        organization: app.org?.name || app.organization,
+        organizationId: app.organizationId,
+        org: app.org,
+        createdByUserId: app.createdByUserId,
+        createdBy: app.createdBy,
         clientId: app.clientId,
         secretPrefix: app.secretPrefix,
         maskedSecret: `${app.secretPrefix}************************`,
@@ -202,12 +281,20 @@ export class ApplicationService {
   }
 
   /**
-   * Mendapatkan detail satu aplikasi
+   * Mendapatkan detail satu aplikasi (dengan verifikasi scope own/org/all)
    */
-  async getApplicationById(id: string) {
+  async getApplicationById(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveBestScope(actor, [
+      ['applications', 'read'],
+      ['whitelist', 'read'],
+      ['credentials', 'read'],
+    ]);
+
     const app = await this.prisma.clientApp.findUnique({
       where: { id },
       include: {
+        org: { select: { id: true, code: true, name: true, type: true } },
+        createdBy: { select: { id: true, fullName: true, username: true } },
         villageAccess: true,
         scopes: {
           include: {
@@ -222,12 +309,18 @@ export class ApplicationService {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
 
+    assertRecordScope(scope, actor, app, { actionLabel: 'melihat' });
+
     return {
       statusCode: 200,
       data: {
         id: app.id,
         appName: app.appName,
-        organization: app.organization,
+        organization: app.org?.name || app.organization,
+        organizationId: app.organizationId,
+        org: app.org,
+        createdByUserId: app.createdByUserId,
+        createdBy: app.createdBy,
         clientId: app.clientId,
         secretPrefix: app.secretPrefix,
         maskedSecret: `${app.secretPrefix}************************`,
@@ -246,14 +339,117 @@ export class ApplicationService {
   }
 
   /**
-   * Membuka/mendekripsi Client Secret utuh khusus untuk SUPER_ADMIN (on-demand).
-   * Jika masih ada data legacy plaintext yang valid di DB, otomatis ditingkatkan ke AES-256-GCM.
+   * Memperbarui metadata aplikasi (nama, organisasi, rate limit)
    */
-  async revealClientSecret(id: string, requestedBy?: string) {
+  async updateApplication(
+    id: string,
+    dto: UpdateApplicationDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'applications', 'update');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, { actionLabel: 'mengubah' });
+
+    const updateData: Record<string, any> = {};
+    if (dto.appName !== undefined) updateData.appName = dto.appName.trim();
+    if (dto.rateLimitPerMinute !== undefined) {
+      updateData.rateLimitPerMinute = dto.rateLimitPerMinute;
+    }
+
+    if (dto.organizationId !== undefined) {
+      if (dto.organizationId === null || dto.organizationId === '') {
+        if (scope !== 'all') {
+          throw new ForbiddenException(
+            'Anda tidak dapat melepas kepemilikan organisasi aplikasi ini.',
+          );
+        }
+        updateData.organizationId = null;
+        if (dto.organization !== undefined) {
+          updateData.organization = dto.organization.trim() || null;
+        }
+      } else {
+        if (scope !== 'all' && dto.organizationId !== actor.organizationId) {
+          throw new ForbiddenException(
+            'Anda tidak dapat memindahkan aplikasi ke organisasi lain.',
+          );
+        }
+        const org = await this.prisma.organization.findUnique({
+          where: { id: dto.organizationId },
+        });
+        if (!org) {
+          throw new NotFoundException(
+            `Organisasi dengan ID '${dto.organizationId}' tidak ditemukan`,
+          );
+        }
+        updateData.organizationId = org.id;
+        updateData.organization = org.name;
+      }
+    } else if (dto.organization !== undefined) {
+      updateData.organization = dto.organization.trim() || null;
+    }
+
+    const updated = await this.prisma.clientApp.update({
+      where: { id },
+      data: updateData,
+      include: {
+        org: { select: { id: true, code: true, name: true, type: true } },
+      },
+    });
+
+    return {
+      statusCode: 200,
+      message: `Aplikasi '${updated.appName}' berhasil diperbarui`,
+      data: {
+        id: updated.id,
+        appName: updated.appName,
+        organization: updated.org?.name || updated.organization,
+        organizationId: updated.organizationId,
+        org: updated.org,
+        rateLimitPerMinute: updated.rateLimitPerMinute,
+        updatedAt: updated.updatedAt,
+      },
+    };
+  }
+
+  /**
+   * Menghapus aplikasi eksternal sesuai scope delete (own/org/all)
+   */
+  async deleteApplication(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveScope(actor, 'applications', 'delete');
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    assertRecordScope(scope, actor, app, { actionLabel: 'menghapus' });
+
+    await this.prisma.clientApp.delete({ where: { id } });
+
+    this.logger.log(
+      `Aplikasi '${app.appName}' (${app.clientId}) dihapus oleh ${actor.username || actor.id}`,
+    );
+
+    return {
+      statusCode: 200,
+      message: `Aplikasi '${app.appName}' berhasil dihapus`,
+    };
+  }
+
+  /**
+   * Membuka/mendekripsi Client Secret utuh sesuai scope credentials:reveal (own/org/all)
+   */
+  async revealClientSecret(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveScope(actor, 'credentials', 'reveal');
+    const app = await this.prisma.clientApp.findUnique({ where: { id } });
+    if (!app) {
+      throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
+    }
+
+    assertRecordScope(scope, actor, app, { actionLabel: 'membuka secret' });
 
     if (!app.clientSecret) {
       throw new NotFoundException(
@@ -276,7 +472,6 @@ export class ApplicationService {
         );
       }
     } else {
-      // Migrasi otomatis data lama (legacy plaintext) ke format terenkripsi AES-256-GCM
       const matchesHash = await bcrypt.compare(
         app.clientSecret,
         app.clientSecretHash,
@@ -298,7 +493,7 @@ export class ApplicationService {
     }
 
     this.logger.log(
-      `[AUDIT] Client Secret aplikasi '${app.appName}' (${app.clientId}) diakses oleh ${requestedBy || 'SUPER_ADMIN'}`,
+      `[AUDIT] Client Secret aplikasi '${app.appName}' (${app.clientId}) diakses oleh ${actor.username || actor.id}`,
     );
 
     return {
@@ -314,13 +509,16 @@ export class ApplicationService {
   }
 
   /**
-   * Merotasi Client Secret aplikasi secara aman (disimpan terenkripsi AES-256-GCM)
+   * Merotasi Client Secret aplikasi sesuai scope credentials:rotate (own/org/all)
    */
-  async rotateClientSecret(id: string) {
+  async rotateClientSecret(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveScope(actor, 'credentials', 'rotate');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, { actionLabel: 'merotasi secret' });
 
     const rawSecret = `sec_${crypto.randomBytes(24).toString('base64url')}`;
     const secretPrefix = rawSecret.slice(0, 7);
@@ -340,7 +538,7 @@ export class ApplicationService {
     });
 
     this.logger.log(
-      `Client Secret untuk aplikasi '${app.appName}' (${app.clientId}) telah dirotasi`,
+      `Client Secret untuk aplikasi '${app.appName}' (${app.clientId}) dirotasi oleh ${actor.username || actor.id}`,
     );
 
     return {
@@ -353,7 +551,7 @@ export class ApplicationService {
         secretPrefix,
         clientSecret: rawSecret,
         secretNotice:
-          'Secret lama sudah tidak berlaku. Secret baru tersimpan terenkripsi dan dapat dilihat oleh Super Admin.',
+          'Secret lama sudah tidak berlaku. Secret baru tersimpan terenkripsi AES-256-GCM.',
       },
     };
   }
@@ -361,7 +559,17 @@ export class ApplicationService {
   /**
    * Mengubah status persetujuan aplikasi (APPROVED, REJECTED, SUSPENDED)
    */
-  async updateStatus(id: string, dto: UpdateApplicationStatusDto) {
+  async updateStatus(
+    id: string,
+    dto: UpdateApplicationStatusDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    if (!hasActionPermission(actor, 'applications:approve')) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki izin untuk mengubah status persetujuan aplikasi.',
+      );
+    }
+
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
@@ -373,7 +581,7 @@ export class ApplicationService {
     });
 
     this.logger.log(
-      `Status aplikasi '${app.appName}' diubah menjadi '${dto.status}'`,
+      `Status aplikasi '${app.appName}' diubah menjadi '${dto.status}' oleh ${actor.username || actor.id}`,
     );
 
     return {
@@ -391,11 +599,20 @@ export class ApplicationService {
   /**
    * Menambahkan IP Whitelist ke aplikasi
    */
-  async addIpWhitelist(id: string, dto: AddIpWhitelistDto) {
+  async addIpWhitelist(
+    id: string,
+    dto: AddIpWhitelistDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'whitelist', 'create');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'menambah IP whitelist',
+    });
 
     const cleanIp = dto.ipAddress.trim();
     const created = await this.prisma.clientAppIp.create({
@@ -416,11 +633,21 @@ export class ApplicationService {
   /**
    * Mengedit/memperbarui IP Whitelist aplikasi
    */
-  async updateIpWhitelist(id: string, ipId: number, dto: UpdateIpWhitelistDto) {
+  async updateIpWhitelist(
+    id: string,
+    ipId: number,
+    dto: UpdateIpWhitelistDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'whitelist', 'update');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'mengubah IP whitelist',
+    });
 
     const existingIp = await this.prisma.clientAppIp.findFirst({
       where: { id: ipId, clientAppId: id },
@@ -437,7 +664,9 @@ export class ApplicationService {
       data: {
         ipAddress: cleanIp,
         description:
-          dto.description !== undefined ? dto.description.trim() : existingIp.description,
+          dto.description !== undefined
+            ? dto.description.trim()
+            : existingIp.description,
       },
     });
 
@@ -451,11 +680,20 @@ export class ApplicationService {
   /**
    * Menghapus satu IP Whitelist dari aplikasi
    */
-  async deleteIpWhitelist(id: string, ipId: number) {
+  async deleteIpWhitelist(
+    id: string,
+    ipId: number,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'whitelist', 'delete');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'menghapus IP whitelist',
+    });
 
     const existingIp = await this.prisma.clientAppIp.findFirst({
       where: { id: ipId, clientAppId: id },
@@ -479,25 +717,40 @@ export class ApplicationService {
   /**
    * Mengedit/memperbarui daftar otorisasi desa (sinkronisasi penuh: replace all)
    */
-  async updateVillageAccess(id: string, dto: UpdateVillageAccessDto) {
+  async updateVillageAccess(
+    id: string,
+    dto: UpdateVillageAccessDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveBestScope(actor, [
+      ['whitelist', 'update'],
+      ['whitelist', 'create'],
+    ]);
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'mengubah otorisasi desa',
+    });
 
     const rawList = dto.villageCodes || [];
     const normalizedList = Array.from(
       new Set(rawList.map(normalizeVillageCode).filter(Boolean)),
     );
 
-    // Jalankan dalam transaksi Prisma MySQL
+    if (normalizedList.includes('*') && scope !== 'all') {
+      throw new ForbiddenException(
+        'Hanya peran dengan cakupan Semua Data yang dapat menetapkan akses wildcard (*) desa.',
+      );
+    }
+
     await this.prisma.$transaction(async (tx) => {
-      // Hapus seluruh otorisasi desa lama
       await tx.clientAppVillageAccess.deleteMany({
         where: { clientAppId: id },
       });
 
-      // Tambahkan daftar baru jika ada
       if (normalizedList.length > 0) {
         await tx.clientAppVillageAccess.createMany({
           data: normalizedList.map((kdDesa) => ({
@@ -525,11 +778,20 @@ export class ApplicationService {
   /**
    * Menghapus satu otorisasi kode desa dari aplikasi
    */
-  async removeVillageAccess(id: string, villageCode: string) {
+  async removeVillageAccess(
+    id: string,
+    villageCode: string,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'whitelist', 'delete');
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'mencabut otorisasi desa',
+    });
 
     const cleanCode = normalizeVillageCode(villageCode);
     const deleteResult = await this.prisma.clientAppVillageAccess.deleteMany({
@@ -548,33 +810,44 @@ export class ApplicationService {
   /**
    * Memperbarui cakupan izin / scope API aplikasi eksternal
    */
-  async updateScopes(id: string, dto: UpdateApplicationScopesDto) {
+  async updateScopes(
+    id: string,
+    dto: UpdateApplicationScopesDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveBestScope(actor, [
+      ['applications', 'scopes'],
+      ['applications', 'update'],
+    ]);
     const app = await this.prisma.clientApp.findUnique({ where: { id } });
     if (!app) {
       throw new NotFoundException(`Aplikasi dengan ID '${id}' tidak ditemukan`);
     }
 
+    assertRecordScope(scope, actor, app, {
+      actionLabel: 'mengubah scope API',
+    });
+
     const requestedScopes = Array.from(new Set(dto.scopes || []));
 
-    // Pastikan seluruh permission code terdaftar di tabel permissions
     for (const code of requestedScopes) {
       await this.prisma.permission.upsert({
         where: { code },
         create: {
           code,
-          groupName: code.startsWith('siskeudes:') ? 'SISKEUDES_API' : 'GENERAL_API',
+          groupName: code.startsWith('siskeudes:')
+            ? 'SISKEUDES_API'
+            : 'GENERAL_API',
           description: `Hak akses endpoint ${code}`,
         },
         update: {},
       });
     }
 
-    // Hapus relasi scopes lama
     await this.prisma.clientAppScope.deleteMany({
       where: { clientAppId: id },
     });
 
-    // Tambah relasi scopes baru
     if (requestedScopes.length > 0) {
       const permissions = await this.prisma.permission.findMany({
         where: { code: { in: requestedScopes } },
@@ -590,7 +863,6 @@ export class ApplicationService {
       }
     }
 
-    // Ambil detail scopes terbaru
     const updatedScopes = await this.prisma.clientAppScope.findMany({
       where: { clientAppId: id },
       include: { permission: true },
@@ -616,4 +888,3 @@ export class ApplicationService {
     };
   }
 }
-

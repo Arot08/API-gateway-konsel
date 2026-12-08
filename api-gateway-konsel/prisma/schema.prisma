@@ -10,24 +10,58 @@ datasource db {
 }
 
 // -------------------------------------------------------------
+// 0. DATA MASTER ORGANISASI / INSTANSI (OPD, KECAMATAN, DESA, EKSTERNAL)
+// -------------------------------------------------------------
+
+model Organization {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  name            String
+  type            String   @default("OPD") // OPD, KECAMATAN, DESA, EKSTERNAL
+  description     String?  @db.Text
+  isActive        Boolean  @default(true) @map("is_active")
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  createdBy  User?       @relation("OrganizationCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  users      User[]      @relation("OrganizationMembers")
+  clientApps ClientApp[]
+
+  @@index([type])
+  @@index([isActive])
+  @@index([createdByUserId])
+  @@map("organizations")
+}
+
+// -------------------------------------------------------------
 // 1. MANAJEMEN PENGGUNA DASHBOARD & ROLE-BASED ACCESS CONTROL
 // -------------------------------------------------------------
 
 model User {
-  id           String    @id @default(uuid())
-  username     String?   @unique
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  fullName     String    @map("full_name")
-  isActive     Boolean   @default(true) @map("is_active")
-  lastLoginAt  DateTime? @map("last_login_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  id              String    @id @default(uuid())
+  username        String?   @unique
+  email           String    @unique
+  passwordHash    String    @map("password_hash")
+  fullName        String    @map("full_name")
+  isActive        Boolean   @default(true) @map("is_active")
+  organizationId  String?   @map("organization_id")
+  createdByUserId String?   @map("created_by_user_id")
+  lastLoginAt     DateTime? @map("last_login_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  roles         UserRole[]
-  refreshTokens RefreshToken[]
-  auditLogs     AuditLog[]
+  organization         Organization?  @relation("OrganizationMembers", fields: [organizationId], references: [id], onDelete: SetNull)
+  createdBy            User?          @relation("UserCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdUsers         User[]         @relation("UserCreator")
+  createdOrganizations Organization[] @relation("OrganizationCreator")
+  createdClientApps    ClientApp[]    @relation("ClientAppCreator")
+  roles                UserRole[]
+  refreshTokens        RefreshToken[]
+  auditLogs            AuditLog[]
 
+  @@index([organizationId])
+  @@index([createdByUserId])
   @@map("users")
 }
 
@@ -100,6 +134,8 @@ model ClientApp {
   id                 String    @id @default(uuid())
   appName            String    @map("app_name")
   organization       String?   @map("organization")
+  organizationId     String?   @map("organization_id")
+  createdByUserId    String?   @map("created_by_user_id")
   clientId           String    @unique @map("client_id")
   clientSecretHash   String    @map("client_secret_hash")
   secretPrefix       String    @map("secret_prefix")
@@ -110,11 +146,15 @@ model ClientApp {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
+  org           Organization?            @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  createdBy     User?                    @relation("ClientAppCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   ipWhitelists  ClientAppIp[]
   villageAccess ClientAppVillageAccess[]
   scopes        ClientAppScope[]
   auditLogs     AuditLog[]
 
+  @@index([organizationId])
+  @@index([createdByUserId])
   @@map("client_apps")
 }
 

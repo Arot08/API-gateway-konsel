@@ -7,6 +7,7 @@ import BaseButton from '@/components/common/BaseButton.vue';
 import BaseBadge from '@/components/common/BaseBadge.vue';
 import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import applicationsService from '@/services/applications.service';
+import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
 import type { ClientApplication } from '@/types/application.types';
 import {
@@ -21,7 +22,16 @@ import {
 } from 'lucide-vue-next';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const notification = useNotificationStore();
+
+function canRevealItem(item: Record<string, any>): boolean {
+  return authStore.canAccessRecord('credentials', 'reveal', item);
+}
+
+function canRotateItem(item: Record<string, any>): boolean {
+  return authStore.canAccessRecord('credentials', 'rotate', item);
+}
 
 const applications = ref<ClientApplication[]>([]);
 const loading = ref(false);
@@ -388,9 +398,13 @@ onMounted(() => {
                 {{ isSecretRevealed(item.id) ? getRevealedSecretValue(item) : getMaskedDisplay(item) }}
               </span>
 
-              <div class="flex items-center gap-1 ml-auto border-l border-slate-200 pl-1.5 shrink-0">
+              <div
+                v-if="canRevealItem(item) || canRotateItem(item)"
+                class="flex items-center gap-1 ml-auto border-l border-slate-200 pl-1.5 shrink-0"
+              >
                 <!-- Toggle Visibility Button (On-Demand Decrypt) -->
                 <button
+                  v-if="canRevealItem(item)"
                   type="button"
                   :disabled="isSecretLoading(item.id)"
                   class="text-slate-400 hover:text-slate-700 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
@@ -413,6 +427,7 @@ onMounted(() => {
 
                 <!-- Copy Secret Button -->
                 <button
+                  v-if="canRevealItem(item)"
                   type="button"
                   :disabled="isSecretLoading(item.id)"
                   class="text-slate-400 hover:text-blue-600 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
@@ -431,6 +446,7 @@ onMounted(() => {
 
                 <!-- Rotate Secret Button -->
                 <button
+                  v-if="canRotateItem(item)"
                   type="button"
                   :disabled="rotatingSecretId === item.id"
                   class="text-slate-400 hover:text-amber-600 disabled:opacity-50 transition-colors p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"

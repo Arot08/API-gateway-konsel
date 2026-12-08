@@ -12,6 +12,8 @@ import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
 import { userService } from '@/services/user.service';
+import { organizationService } from '@/services/organization.service';
+import type { OrganizationOption } from '@/types/organization.types';
 import {
   CLIENT_MENUS,
   type UserItem,
@@ -39,8 +41,22 @@ const notification = useNotificationStore();
 const loading = ref(false);
 const users = ref<UserItem[]>([]);
 const roles = ref<RoleItem[]>([]);
+const organizationOptions = ref<OrganizationOption[]>([]);
 const searchQuery = ref('');
 const selectedRoleFilter = ref('');
+
+const canCreateUser = computed(() => authStore.can('users', 'create'));
+
+function canUpdateUser(u: Record<string, any>): boolean {
+  return authStore.canAccessRecord('users', 'update', u, { selfIdMatch: true });
+}
+
+function canDeleteUser(u: Record<string, any>): boolean {
+  return (
+    u.id !== authStore.user?.id &&
+    authStore.canAccessRecord('users', 'delete', u)
+  );
+}
 
 // Modal Pengguna
 const showCreateUserModal = ref(false);
@@ -56,6 +72,7 @@ const userForm = ref<{
   username: string;
   password: string;
   roleId: number;
+  organizationId: string;
   isActive: boolean;
 }>({
   fullName: '',
@@ -63,6 +80,7 @@ const userForm = ref<{
   username: '',
   password: '',
   roleId: 2,
+  organizationId: '',
   isActive: true,
 });
 
@@ -72,6 +90,7 @@ const editUserForm = ref<{
   username: string;
   password: string;
   roleId: number;
+  organizationId: string;
   isActive: boolean;
 }>({
   fullName: '',
@@ -79,6 +98,7 @@ const editUserForm = ref<{
   username: '',
   password: '',
   roleId: 2,
+  organizationId: '',
   isActive: true,
 });
 
@@ -149,12 +169,14 @@ const selectedRolePreviewMenus = computed(() => {
 async function loadData() {
   loading.value = true;
   try {
-    const [usersData, rolesData] = await Promise.all([
+    const [usersData, rolesData, orgOptions] = await Promise.all([
       userService.getUsers(),
       userService.getRoles(),
+      organizationService.getOptions().catch(() => [] as OrganizationOption[]),
     ]);
     users.value = usersData;
     roles.value = rolesData;
+    organizationOptions.value = orgOptions;
 
     // Set default role ID pada form jika ada
     if (rolesData.length > 0 && !userForm.value.roleId) {
@@ -178,6 +200,7 @@ function openCreateUserModal() {
     username: '',
     password: '',
     roleId: roles.value.find((r) => r.name === 'ADMIN_OPD')?.id || roles.value[0]?.id || 1,
+    organizationId: authStore.user?.organizationId || '',
     isActive: true,
   };
   showCreateUserModal.value = true;
@@ -197,6 +220,7 @@ async function handleCreateUser() {
       username: userForm.value.username.trim(),
       password: userForm.value.password,
       roleId: Number(userForm.value.roleId),
+      organizationId: userForm.value.organizationId || null,
       isActive: userForm.value.isActive,
     };
     await userService.createUser(payload);
@@ -219,6 +243,7 @@ function openEditUserModal(user: any) {
     username: user.username,
     password: '',
     roleId: user.roles?.[0]?.id || roles.value[0]?.id || 1,
+    organizationId: user.organizationId || '',
     isActive: user.isActive,
   };
   showEditUserModal.value = true;
@@ -234,9 +259,10 @@ async function handleUpdateUser() {
       email: editUserForm.value.email.trim(),
       username: editUserForm.value.username.trim(),
       roleId: Number(editUserForm.value.roleId),
+      organizationId: editUserForm.value.organizationId || null,
       isActive: editUserForm.value.isActive,
     };
-    if (editUserForm.value.password && editUserForm.value.password.trim().length >= 6) {
+    if (editUserForm.value.password && editUserForm.value.password.trim().length >= 8) {
       payload.password = editUserForm.value.password.trim();
     }
 
@@ -354,6 +380,7 @@ onMounted(() => {
           </router-link>
 
           <BaseButton
+            v-if="canCreateUser"
             variant="primary"
             size="sm"
             @click="openCreateUserModal"
@@ -488,6 +515,12 @@ onMounted(() => {
                 <div class="text-[11px] text-slate-500 truncate font-mono">
                   @{{ item.username }} &bull; {{ item.email }}
                 </div>
+                <div
+                  v-if="item.organization"
+                  class="text-[10px] text-indigo-700 font-medium mt-0.5 truncate"
+                >
+                  {{ item.organization.code }} &mdash; {{ item.organization.name }}
+                </div>
               </div>
             </div>
           </template>
@@ -537,14 +570,16 @@ onMounted(() => {
           <template #cell(status)="{ item }">
             <button
               type="button"
-              :title="item.isActive ? 'Klik untuk nonaktifkan akun' : 'Klik untuk aktifkan akun'"
-              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer"
-              :class="
+              :disabled="!canUpdateUser(item)"
+              :title="canUpdateUser(item) ? (item.isActive ? 'Klik untuk nonaktifkan akun' : 'Klik untuk aktifkan akun') : 'Tidak memiliki izin ubah status'"
+              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold transition-all"
+              :class="[
                 item.isActive
                   ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                  : 'bg-rose-100 text-rose-800 hover:bg-rose-200'
-              "
-              @click="handleToggleStatus(item)"
+                  : 'bg-rose-100 text-rose-800 hover:bg-rose-200',
+                canUpdateUser(item) ? 'cursor-pointer' : 'opacity-70 cursor-not-allowed',
+              ]"
+              @click="canUpdateUser(item) && handleToggleStatus(item)"
             >
               <span
                 class="w-1.5 h-1.5 rounded-full"
@@ -558,6 +593,7 @@ onMounted(() => {
           <template #cell(actions)="{ item }">
             <div class="flex items-center justify-end gap-1">
               <button
+                v-if="canUpdateUser(item)"
                 type="button"
                 title="Edit Pengguna"
                 class="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
@@ -566,11 +602,10 @@ onMounted(() => {
                 <Edit2 class="w-3.5 h-3.5" />
               </button>
               <button
+                v-if="canDeleteUser(item)"
                 type="button"
                 title="Hapus Pengguna"
                 class="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                :disabled="item.id === authStore.user?.id"
-                :class="{ 'opacity-30 cursor-not-allowed': item.id === authStore.user?.id }"
                 @click="confirmDeleteUser(item)"
               >
                 <Trash2 class="w-3.5 h-3.5" />
@@ -632,6 +667,27 @@ onMounted(() => {
           label="Pilih Peran (Role)"
           required
         />
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Organisasi / OPD (Opsional)
+          </label>
+          <select
+            v-model="userForm.organizationId"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          >
+            <option value="">
+              -- Tidak Terikat Organisasi (Pusat / Global) --
+            </option>
+            <option
+              v-for="org in organizationOptions"
+              :key="org.id"
+              :value="org.id"
+            >
+              [{{ org.code }}] {{ org.name }} ({{ org.type }})
+            </option>
+          </select>
+        </div>
 
         <!-- Live Preview Menu Yang Bisa Diakses Oleh Peran Ini -->
         <div class="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
@@ -731,6 +787,27 @@ onMounted(() => {
           label="Peran Pengguna"
           required
         />
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Organisasi / OPD
+          </label>
+          <select
+            v-model="editUserForm.organizationId"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          >
+            <option value="">
+              -- Tidak Terikat Organisasi (Pusat / Global) --
+            </option>
+            <option
+              v-for="org in organizationOptions"
+              :key="org.id"
+              :value="org.id"
+            >
+              [{{ org.code }}] {{ org.name }} ({{ org.type }})
+            </option>
+          </select>
+        </div>
 
         <BaseInput
           v-model="editUserForm.password"

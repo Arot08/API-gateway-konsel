@@ -1,3 +1,5 @@
+import type { OrganizationOption } from './organization.types';
+
 export interface ClientAppIp {
   id: number;
   clientAppId: string;
@@ -29,6 +31,14 @@ export interface ClientApplication {
   id: string;
   appName: string;
   organization: string | null;
+  organizationId?: string | null;
+  org?: OrganizationOption | null;
+  createdByUserId?: string | null;
+  createdBy?: {
+    id: string;
+    fullName: string;
+    username: string | null;
+  } | null;
   clientId: string;
   secretPrefix: string;
   maskedSecret?: string;
@@ -48,10 +58,18 @@ export interface ClientApplication {
 export interface CreateApplicationPayload {
   appName: string;
   organization?: string;
+  organizationId?: string;
   rateLimitPerMinute?: number;
   whitelistedIps?: string[];
   villageCodes?: string[];
   scopes?: string[];
+}
+
+export interface UpdateApplicationPayload {
+  appName?: string;
+  organization?: string;
+  organizationId?: string | null;
+  rateLimitPerMinute?: number;
 }
 
 export interface RegisterAppResponseData {

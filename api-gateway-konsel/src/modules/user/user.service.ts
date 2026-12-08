@@ -1,12 +1,22 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
+import {
+  assertRecordScope,
+  buildOwnershipWhere,
+  GRANULAR_PERMISSION_CATALOG,
+  hasActionPermission,
+  isSuperAdmin,
+  resolveScope,
+  type AuthenticatedDashboardUser,
+} from '../../common/utils/permission-scope.util.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
@@ -21,67 +31,156 @@ export class UserService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Menjamin seluruh permission menu dan default selalu terdaftar di database saat aplikasi dimulai
+   * Menjamin seluruh master permission (menu + granular CRUD 4-scope) selalu terdaftar saat startup.
+   * Juga memberikan default granular permissions untuk ADMIN_OPD bila belum pernah dikonfigurasi.
    */
   async onModuleInit() {
     try {
-      const defaultMenuPermissions = [
-        { code: 'menu:dashboard', description: 'Akses Menu Dashboard Utama' },
-        { code: 'menu:applications', description: 'Akses Menu Manajemen Aplikasi Terdaftar' },
-        { code: 'menu:whitelist', description: 'Akses Menu Whitelist IP & Batasan Akses Desa' },
-        { code: 'menu:credentials', description: 'Akses Menu Kredensial & Manajemen OAuth 2.0' },
-        { code: 'menu:siskeudes', description: 'Akses Menu Eksplorasi Data SISKEUDES 2025' },
-        { code: 'menu:monitoring', description: 'Akses Menu Monitoring API & Performa Sistem' },
-        { code: 'menu:users', description: 'Akses Menu Manajemen Pengguna' },
-        { code: 'menu:roles', description: 'Akses Menu Peran & Hak Akses Menu' },
-        { code: 'menu:audit', description: 'Akses Menu Audit Trail Aktivitas' },
-        { code: 'menu:settings', description: 'Akses Menu Pengaturan & Informasi Gateway' },
-      ];
-
-      for (const p of defaultMenuPermissions) {
+      for (const p of GRANULAR_PERMISSION_CATALOG) {
         await this.prisma.permission.upsert({
           where: { code: p.code },
           create: {
             code: p.code,
-            groupName: 'MENU_ACCESS',
+            groupName: p.groupName,
             description: p.description,
           },
-          update: { description: p.description },
+          update: {
+            groupName: p.groupName,
+            description: p.description,
+          },
         });
       }
-      this.logger.log('Seluruh master permission menu client berhasil disinkronisasi.');
+
+      // Sinkronkan seluruh permission ke SUPER_ADMIN
+      const superAdminRole = await this.prisma.role.findUnique({
+        where: { name: 'SUPER_ADMIN' },
+      });
+      if (superAdminRole) {
+        const allPerms = await this.prisma.permission.findMany({
+          where: {
+            code: { in: GRANULAR_PERMISSION_CATALOG.map((p) => p.code) },
+          },
+        });
+        await this.prisma.rolePermission.createMany({
+          data: allPerms.map((p) => ({
+            roleId: superAdminRole.id,
+            permissionId: p.id,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      // Berikan default granular scope 'org' untuk ADMIN_OPD jika belum memiliki izin granular apa pun
+      const adminOpdRole = await this.prisma.role.findUnique({
+        where: { name: 'ADMIN_OPD' },
+        include: { permissions: { include: { permission: true } } },
+      });
+      if (adminOpdRole) {
+        const existingCodes = adminOpdRole.permissions.map(
+          (rp) => rp.permission.code,
+        );
+        const hasAnyGranular = existingCodes.some(
+          (c) =>
+            c.startsWith('applications:') ||
+            c.startsWith('whitelist:') ||
+            c.startsWith('credentials:') ||
+            c.startsWith('organizations:') ||
+            c.startsWith('users:'),
+        );
+
+        if (!hasAnyGranular) {
+          const defaultOpdCodes = [
+            'menu:dashboard',
+            'menu:organizations',
+            'menu:applications',
+            'menu:whitelist',
+            'menu:credentials',
+            'menu:siskeudes',
+            'menu:monitoring',
+            'applications:read:org',
+            'applications:create',
+            'applications:update:org',
+            'applications:scopes:org',
+            'whitelist:read:org',
+            'whitelist:create:org',
+            'whitelist:update:org',
+            'whitelist:delete:org',
+            'credentials:read:org',
+            'organizations:read:org',
+          ];
+          const matched = await this.prisma.permission.findMany({
+            where: { code: { in: defaultOpdCodes } },
+          });
+          await this.prisma.rolePermission.createMany({
+            data: matched.map((p) => ({
+              roleId: adminOpdRole.id,
+              permissionId: p.id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      this.logger.log(
+        `Seluruh ${GRANULAR_PERMISSION_CATALOG.length} master permission granular berhasil disinkronisasi.`,
+      );
     } catch (err: any) {
       this.logger.warn(`Gagal sinkronisasi master permission: ${err.message}`);
     }
   }
 
   /**
-   * Mengambil daftar pengguna beserta perannya
+   * Mengambil daftar pengguna sesuai cakupan scope (own / org / all)
    */
-  async getUsers(search?: string, roleFilter?: string) {
-    const whereClause: any = {};
+  async getUsers(
+    actor: AuthenticatedDashboardUser,
+    search?: string,
+    roleFilter?: string,
+  ) {
+    const scope = resolveScope(actor, 'users', 'read');
+    const ownershipWhere = buildOwnershipWhere(scope, actor, {
+      selfIdMatch: true,
+    });
 
-    if (search) {
-      whereClause.OR = [
-        { fullName: { contains: search } },
-        { email: { contains: search } },
-        { username: { contains: search } },
-      ];
+    const andConditions: any[] = [];
+    if (Object.keys(ownershipWhere).length > 0) {
+      andConditions.push(ownershipWhere);
     }
 
-    if (roleFilter) {
-      whereClause.roles = {
-        some: {
-          role: {
-            name: roleFilter,
+    if (search && search.trim()) {
+      const q = search.trim();
+      andConditions.push({
+        OR: [
+          { fullName: { contains: q } },
+          { email: { contains: q } },
+          { username: { contains: q } },
+        ],
+      });
+    }
+
+    if (roleFilter && roleFilter.trim()) {
+      andConditions.push({
+        roles: {
+          some: {
+            role: {
+              name: roleFilter.trim(),
+            },
           },
         },
-      };
+      });
     }
+
+    const whereClause = andConditions.length > 0 ? { AND: andConditions } : {};
 
     const users = await this.prisma.user.findMany({
       where: whereClause,
       include: {
+        organization: {
+          select: { id: true, code: true, name: true, type: true },
+        },
+        createdBy: {
+          select: { id: true, fullName: true, username: true },
+        },
         roles: {
           include: {
             role: {
@@ -120,6 +219,10 @@ export class UserService implements OnModuleInit {
         email: u.email,
         fullName: u.fullName,
         isActive: u.isActive,
+        organizationId: u.organizationId,
+        organization: u.organization,
+        createdByUserId: u.createdByUserId,
+        createdBy: u.createdBy,
         lastLoginAt: u.lastLoginAt,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
@@ -130,12 +233,19 @@ export class UserService implements OnModuleInit {
   }
 
   /**
-   * Mengambil detail satu pengguna
+   * Mengambil detail satu pengguna (dengan pengecekan scope)
    */
-  async getUserById(id: string) {
+  async getUserById(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveScope(actor, 'users', 'read');
     const user = await this.prisma.user.findUnique({
       where: { id },
       include: {
+        organization: {
+          select: { id: true, code: true, name: true, type: true },
+        },
+        createdBy: {
+          select: { id: true, fullName: true, username: true },
+        },
         roles: {
           include: {
             role: {
@@ -155,6 +265,11 @@ export class UserService implements OnModuleInit {
     if (!user) {
       throw new NotFoundException(`Pengguna dengan ID ${id} tidak ditemukan`);
     }
+
+    assertRecordScope(scope, actor, user, {
+      selfIdMatch: true,
+      actionLabel: 'melihat',
+    });
 
     const roles = user.roles.map((ur) => ({
       id: ur.role.id,
@@ -176,6 +291,10 @@ export class UserService implements OnModuleInit {
       email: user.email,
       fullName: user.fullName,
       isActive: user.isActive,
+      organizationId: user.organizationId,
+      organization: user.organization,
+      createdByUserId: user.createdByUserId,
+      createdBy: user.createdBy,
       lastLoginAt: user.lastLoginAt,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
@@ -187,7 +306,13 @@ export class UserService implements OnModuleInit {
   /**
    * Menambahkan pengguna baru
    */
-  async createUser(dto: CreateUserDto) {
+  async createUser(dto: CreateUserDto, actor: AuthenticatedDashboardUser) {
+    if (!hasActionPermission(actor, 'users:create')) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki izin untuk menambah pengguna baru.',
+      );
+    }
+
     const existingEmail = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase().trim() },
     });
@@ -209,6 +334,32 @@ export class UserService implements OnModuleInit {
       throw new NotFoundException(`Role dengan ID ${dto.roleId} tidak ditemukan`);
     }
 
+    // Cegah eskalasi hak akses: non-SUPER_ADMIN tidak boleh membuat akun SUPER_ADMIN
+    if (role.name === 'SUPER_ADMIN' && !isSuperAdmin(actor)) {
+      throw new ForbiddenException(
+        'Hanya SUPER_ADMIN yang dapat membuat akun dengan peran SUPER_ADMIN.',
+      );
+    }
+
+    // Tentukan organizationId sesuai scope pembuat
+    const readScope = resolveScope(actor, 'users', 'read');
+    let organizationId: string | null = null;
+    if (isSuperAdmin(actor) || readScope === 'all') {
+      if (dto.organizationId) {
+        const org = await this.prisma.organization.findUnique({
+          where: { id: dto.organizationId },
+        });
+        if (!org) {
+          throw new NotFoundException(
+            `Organisasi dengan ID '${dto.organizationId}' tidak ditemukan`,
+          );
+        }
+        organizationId = org.id;
+      }
+    } else {
+      organizationId = actor.organizationId ?? null;
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     const newUser = await this.prisma.user.create({
@@ -218,6 +369,8 @@ export class UserService implements OnModuleInit {
         username: dto.username.toLowerCase().trim(),
         passwordHash,
         isActive: dto.isActive !== undefined ? dto.isActive : true,
+        organizationId,
+        createdByUserId: actor.id,
         roles: {
           create: [
             {
@@ -227,6 +380,9 @@ export class UserService implements OnModuleInit {
         },
       },
       include: {
+        organization: {
+          select: { id: true, code: true, name: true, type: true },
+        },
         roles: {
           include: {
             role: true,
@@ -235,7 +391,9 @@ export class UserService implements OnModuleInit {
       },
     });
 
-    this.logger.log(`Pengguna baru dibuat: ${newUser.username} (${newUser.email})`);
+    this.logger.log(
+      `Pengguna baru dibuat: ${newUser.username} (${newUser.email}) oleh ${actor.username || actor.id}`,
+    );
 
     return {
       statusCode: 201,
@@ -246,6 +404,8 @@ export class UserService implements OnModuleInit {
         email: newUser.email,
         username: newUser.username,
         isActive: newUser.isActive,
+        organizationId: newUser.organizationId,
+        organization: newUser.organization,
         createdAt: newUser.createdAt,
         roles: newUser.roles.map((r) => r.role.name),
       },
@@ -253,12 +413,36 @@ export class UserService implements OnModuleInit {
   }
 
   /**
-   * Memperbarui informasi pengguna
+   * Memperbarui informasi pengguna sesuai scope update (own / org / all)
    */
-  async updateUser(id: string, dto: UpdateUserDto) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+  async updateUser(
+    id: string,
+    dto: UpdateUserDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'users', 'update');
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        roles: { include: { role: true } },
+      },
+    });
     if (!user) {
       throw new NotFoundException(`Pengguna dengan ID ${id} tidak ditemukan`);
+    }
+
+    assertRecordScope(scope, actor, user, {
+      selfIdMatch: true,
+      actionLabel: 'mengubah',
+    });
+
+    const targetIsSuperAdmin = user.roles.some(
+      (r) => r.role.name === 'SUPER_ADMIN',
+    );
+    if (targetIsSuperAdmin && !isSuperAdmin(actor)) {
+      throw new ForbiddenException(
+        'Hanya SUPER_ADMIN yang dapat mengubah akun SUPER_ADMIN.',
+      );
     }
 
     if (dto.email && dto.email.toLowerCase().trim() !== user.email) {
@@ -288,7 +472,36 @@ export class UserService implements OnModuleInit {
       updateData.passwordHash = await bcrypt.hash(dto.password, 10);
     }
 
-    // Update role jika disertakan
+    if (dto.organizationId !== undefined) {
+      if (dto.organizationId === null || dto.organizationId === '') {
+        if (scope !== 'all' && !isSuperAdmin(actor)) {
+          throw new ForbiddenException(
+            'Anda tidak memiliki izin melepas organisasi pengguna.',
+          );
+        }
+        updateData.organizationId = null;
+      } else {
+        if (
+          scope !== 'all' &&
+          !isSuperAdmin(actor) &&
+          dto.organizationId !== actor.organizationId
+        ) {
+          throw new ForbiddenException(
+            'Anda tidak dapat memindahkan pengguna ke organisasi lain.',
+          );
+        }
+        const org = await this.prisma.organization.findUnique({
+          where: { id: dto.organizationId },
+        });
+        if (!org) {
+          throw new NotFoundException(
+            `Organisasi dengan ID '${dto.organizationId}' tidak ditemukan`,
+          );
+        }
+        updateData.organizationId = org.id;
+      }
+    }
+
     if (dto.roleId) {
       const roleExists = await this.prisma.role.findUnique({
         where: { id: dto.roleId },
@@ -297,7 +510,12 @@ export class UserService implements OnModuleInit {
         throw new NotFoundException(`Role dengan ID ${dto.roleId} tidak ditemukan`);
       }
 
-      // Hapus relasi role lama, ganti dengan yang baru
+      if (roleExists.name === 'SUPER_ADMIN' && !isSuperAdmin(actor)) {
+        throw new ForbiddenException(
+          'Hanya SUPER_ADMIN yang dapat menetapkan peran SUPER_ADMIN.',
+        );
+      }
+
       await this.prisma.userRole.deleteMany({
         where: { userId: id },
       });
@@ -314,6 +532,9 @@ export class UserService implements OnModuleInit {
       where: { id },
       data: updateData,
       include: {
+        organization: {
+          select: { id: true, code: true, name: true, type: true },
+        },
         roles: {
           include: {
             role: true,
@@ -322,7 +543,6 @@ export class UserService implements OnModuleInit {
       },
     });
 
-    // Cabut seluruh refresh token aktif jika kata sandi diubah atau akun dinonaktifkan
     if (dto.password || dto.isActive === false) {
       await this.prisma.refreshToken.updateMany({
         where: { userId: id, isRevoked: false },
@@ -339,6 +559,8 @@ export class UserService implements OnModuleInit {
         email: updatedUser.email,
         username: updatedUser.username,
         isActive: updatedUser.isActive,
+        organizationId: updatedUser.organizationId,
+        organization: updatedUser.organization,
         updatedAt: updatedUser.updatedAt,
         roles: updatedUser.roles.map((r) => r.role.name),
       },
@@ -348,7 +570,12 @@ export class UserService implements OnModuleInit {
   /**
    * Mengubah status aktif/nonaktif pengguna
    */
-  async toggleStatus(id: string, dto: UpdateUserStatusDto) {
+  async toggleStatus(
+    id: string,
+    dto: UpdateUserStatusDto,
+    actor: AuthenticatedDashboardUser,
+  ) {
+    const scope = resolveScope(actor, 'users', 'update');
     const user = await this.prisma.user.findUnique({
       where: { id },
       include: {
@@ -363,8 +590,21 @@ export class UserService implements OnModuleInit {
       throw new NotFoundException(`Pengguna dengan ID ${id} tidak ditemukan`);
     }
 
-    // Cegah penonaktifan satu-satunya SUPER_ADMIN yang masih aktif
-    if (!dto.isActive && user.roles.some((r) => r.role.name === 'SUPER_ADMIN')) {
+    assertRecordScope(scope, actor, user, {
+      selfIdMatch: true,
+      actionLabel: 'mengubah status',
+    });
+
+    const targetIsSuperAdmin = user.roles.some(
+      (r) => r.role.name === 'SUPER_ADMIN',
+    );
+    if (targetIsSuperAdmin && !isSuperAdmin(actor)) {
+      throw new ForbiddenException(
+        'Hanya SUPER_ADMIN yang dapat mengubah status akun SUPER_ADMIN.',
+      );
+    }
+
+    if (!dto.isActive && targetIsSuperAdmin) {
       const activeSuperAdmins = await this.prisma.userRole.count({
         where: {
           role: { name: 'SUPER_ADMIN' },
@@ -383,7 +623,6 @@ export class UserService implements OnModuleInit {
       data: { isActive: dto.isActive },
     });
 
-    // Cabut seluruh refresh token aktif jika akun dinonaktifkan
     if (!dto.isActive) {
       await this.prisma.refreshToken.updateMany({
         where: { userId: id, isRevoked: false },
@@ -403,9 +642,10 @@ export class UserService implements OnModuleInit {
   }
 
   /**
-   * Menghapus pengguna
+   * Menghapus pengguna sesuai scope delete (own / org / all)
    */
-  async deleteUser(id: string) {
+  async deleteUser(id: string, actor: AuthenticatedDashboardUser) {
+    const scope = resolveScope(actor, 'users', 'delete');
     const user = await this.prisma.user.findUnique({
       where: { id },
       include: {
@@ -421,9 +661,24 @@ export class UserService implements OnModuleInit {
       throw new NotFoundException(`Pengguna dengan ID ${id} tidak ditemukan`);
     }
 
-    // Cegah penghapusan jika ini satu-satunya SUPER_ADMIN
-    const isSuperAdmin = user.roles.some((r) => r.role.name === 'SUPER_ADMIN');
-    if (isSuperAdmin) {
+    if (user.id === actor.id) {
+      throw new BadRequestException(
+        'Anda tidak dapat menghapus akun Anda sendiri yang sedang login.',
+      );
+    }
+
+    assertRecordScope(scope, actor, user, { actionLabel: 'menghapus' });
+
+    const targetIsSuperAdmin = user.roles.some(
+      (r) => r.role.name === 'SUPER_ADMIN',
+    );
+    if (targetIsSuperAdmin) {
+      if (!isSuperAdmin(actor)) {
+        throw new ForbiddenException(
+          'Hanya SUPER_ADMIN yang dapat menghapus akun SUPER_ADMIN.',
+        );
+      }
+
       const totalSuperAdmins = await this.prisma.userRole.count({
         where: {
           role: {
@@ -480,8 +735,23 @@ export class UserService implements OnModuleInit {
     }));
   }
 
+  private resolvePermissionGroup(code: string): string {
+    const catalogMatch = GRANULAR_PERMISSION_CATALOG.find(
+      (p) => p.code === code,
+    );
+    if (catalogMatch) return catalogMatch.groupName;
+    if (code.startsWith('menu:')) return 'MENU_ACCESS';
+    if (code.startsWith('applications:')) return 'APPLICATIONS';
+    if (code.startsWith('whitelist:')) return 'WHITELIST';
+    if (code.startsWith('credentials:')) return 'CREDENTIALS';
+    if (code.startsWith('users:')) return 'USERS';
+    if (code.startsWith('organizations:')) return 'ORGANIZATIONS';
+    if (code.startsWith('roles:')) return 'ROLES';
+    return 'GENERAL';
+  }
+
   /**
-   * Membuat Peran Baru dan menetapkan izin menu
+   * Membuat Peran Baru dan menetapkan matriks hak akses
    */
   async createRole(dto: CreateRoleDto) {
     const normalizedName = dto.name.toUpperCase().trim().replace(/\s+/g, '_');
@@ -493,23 +763,26 @@ export class UserService implements OnModuleInit {
       throw new ConflictException(`Peran dengan nama ${normalizedName} sudah ada`);
     }
 
-    // Cari permission IDs berdasarkan permissionCodes
+    const uniqueCodes = Array.from(new Set(dto.permissionCodes || []));
     let permissionConnect: { permissionId: number }[] = [];
-    if (dto.permissionCodes && dto.permissionCodes.length > 0) {
-      for (const code of dto.permissionCodes) {
+    if (uniqueCodes.length > 0) {
+      for (const code of uniqueCodes) {
+        const catalogItem = GRANULAR_PERMISSION_CATALOG.find(
+          (p) => p.code === code,
+        );
         await this.prisma.permission.upsert({
           where: { code },
           create: {
             code,
-            groupName: code.startsWith('menu:') ? 'MENU_ACCESS' : 'GENERAL',
-            description: `Hak akses ${code}`,
+            groupName: this.resolvePermissionGroup(code),
+            description: catalogItem?.description || `Hak akses ${code}`,
           },
           update: {},
         });
       }
 
       const matched = await this.prisma.permission.findMany({
-        where: { code: { in: dto.permissionCodes } },
+        where: { code: { in: uniqueCodes } },
       });
       permissionConnect = matched.map((p) => ({ permissionId: p.id }));
     }
@@ -544,7 +817,7 @@ export class UserService implements OnModuleInit {
   }
 
   /**
-   * Memperbarui Peran (Nama, Deskripsi, Hak Akses Menu/Permissions)
+   * Memperbarui Peran (Nama, Deskripsi, Matriks Hak Akses)
    */
   async updateRole(id: number, dto: UpdateRoleDto) {
     const role = await this.prisma.role.findUnique({
@@ -558,7 +831,6 @@ export class UserService implements OnModuleInit {
 
     const updateData: any = {};
     if (dto.name && dto.name.trim() !== role.name) {
-      // Cegah mengubah nama SUPER_ADMIN
       if (role.name === 'SUPER_ADMIN') {
         throw new BadRequestException('Nama peran SUPER_ADMIN tidak boleh diubah');
       }
@@ -576,28 +848,30 @@ export class UserService implements OnModuleInit {
       updateData.description = dto.description.trim();
     }
 
-    // Update izin/permissions jika disertakan
     if (dto.permissionCodes !== undefined) {
-      // Hapus relasi role_permissions lama
+      const uniqueCodes = Array.from(new Set(dto.permissionCodes));
       await this.prisma.rolePermission.deleteMany({
         where: { roleId: id },
       });
 
-      if (dto.permissionCodes.length > 0) {
-        for (const code of dto.permissionCodes) {
+      if (uniqueCodes.length > 0) {
+        for (const code of uniqueCodes) {
+          const catalogItem = GRANULAR_PERMISSION_CATALOG.find(
+            (p) => p.code === code,
+          );
           await this.prisma.permission.upsert({
             where: { code },
             create: {
               code,
-              groupName: code.startsWith('menu:') ? 'MENU_ACCESS' : 'GENERAL',
-              description: `Hak akses ${code}`,
+              groupName: this.resolvePermissionGroup(code),
+              description: catalogItem?.description || `Hak akses ${code}`,
             },
             update: {},
           });
         }
 
         const matched = await this.prisma.permission.findMany({
-          where: { code: { in: dto.permissionCodes } },
+          where: { code: { in: uniqueCodes } },
         });
 
         if (matched.length > 0) {
@@ -675,4 +949,3 @@ export class UserService implements OnModuleInit {
     });
   }
 }
-

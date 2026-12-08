@@ -49,6 +49,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
         include: {
+          organization: true,
           roles: {
             include: {
               role: {
@@ -86,6 +87,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         username: user.username,
         fullName: user.fullName,
         type: 'DASHBOARD_USER',
+        organizationId: user.organizationId ?? null,
+        organizationName: user.organization?.name ?? null,
+        organizationCode: user.organization?.code ?? null,
         roles,
         permissions,
       };

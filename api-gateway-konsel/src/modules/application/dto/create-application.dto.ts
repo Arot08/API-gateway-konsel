@@ -27,6 +27,14 @@ export class CreateApplicationDto {
   organization?: string;
 
   @ApiPropertyOptional({
+    example: 'uuid-organisasi',
+    description: 'ID Master Organisasi pemilik aplikasi (opsional)',
+  })
+  @IsOptional()
+  @IsString()
+  organizationId?: string;
+
+  @ApiPropertyOptional({
     example: 60,
     default: 60,
     description: 'Batas kuota request per menit',

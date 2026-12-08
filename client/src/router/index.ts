@@ -87,6 +87,16 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/organizations',
+    name: 'Organizations',
+    component: () => import('@/pages/organizations/OrganizationsPage.vue'),
+    meta: {
+      title: 'Master Organisasi / OPD',
+      requiresAuth: true,
+      permission: 'menu:organizations',
+    },
+  },
+  {
     path: '/users',
     name: 'Users',
     component: () => import('@/pages/users/UsersPage.vue'),

@@ -12,6 +12,7 @@ import DataTable, { type TableColumn } from '@/components/common/DataTable.vue';
 import VillageSelector from '@/components/applications/VillageSelector.vue';
 import applicationsService from '@/services/applications.service';
 import siskeudesService from '@/services/siskeudes.service';
+import { useAuthStore } from '@/stores/auth.store';
 import { useNotificationStore } from '@/stores/notification.store';
 import type { ClientApplication } from '@/types/application.types';
 import {
@@ -26,7 +27,21 @@ import {
 } from 'lucide-vue-next';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const notification = useNotificationStore();
+
+const canCreateWhitelist = computed(() => authStore.can('whitelist', 'create'));
+const canManageVillages = computed(
+  () => authStore.can('whitelist', 'update') || authStore.can('whitelist', 'create'),
+);
+
+function canEditWhitelistItem(item: Record<string, any>): boolean {
+  return authStore.canAccessRecord('whitelist', 'update', item);
+}
+
+function canDeleteWhitelistItem(item: Record<string, any>): boolean {
+  return authStore.canAccessRecord('whitelist', 'delete', item);
+}
 
 const activeTab = ref<'ip' | 'desa'>('ip');
 const applications = ref<ClientApplication[]>([]);
@@ -139,6 +154,8 @@ const allIps = computed(() => {
           appId: app.id,
           appName: app.appName,
           organization: app.organization || '-',
+          organizationId: app.organizationId ?? null,
+          createdByUserId: app.createdByUserId ?? null,
           status: app.status,
           ipAddress: ip.ipAddress,
           description: ip.description || '-',
@@ -175,6 +192,8 @@ const allVillageAccess = computed(() => {
           appId: app.id,
           appName: app.appName,
           organization: app.organization || '-',
+          organizationId: app.organizationId ?? null,
+          createdByUserId: app.createdByUserId ?? null,
           status: app.status,
           kdDesa: v.kdDesa,
           namaKecamatan: getDesaInfo(v.kdDesa)?.namaKecamatan || '-',
@@ -381,7 +400,7 @@ onMounted(async () => {
             Muat Ulang
           </BaseButton>
           <BaseButton
-            v-if="activeTab === 'ip'"
+            v-if="activeTab === 'ip' && canCreateWhitelist"
             variant="primary"
             size="sm"
             @click="showAddModal = true"
@@ -390,7 +409,7 @@ onMounted(async () => {
             Tambah IP ke Aplikasi
           </BaseButton>
           <BaseButton
-            v-else
+            v-else-if="activeTab === 'desa' && canManageVillages"
             variant="primary"
             size="sm"
             @click="openManageVillage()"
@@ -485,6 +504,7 @@ onMounted(async () => {
             <template #cell(actions)="{ item }">
               <div class="flex items-center gap-1">
                 <button
+                  v-if="canEditWhitelistItem(item)"
                   type="button"
                   class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition cursor-pointer"
                   title="Edit Alamat IP"
@@ -493,6 +513,7 @@ onMounted(async () => {
                   <Pencil class="w-3.5 h-3.5" />
                 </button>
                 <button
+                  v-if="canDeleteWhitelistItem(item)"
                   type="button"
                   class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
                   title="Hapus IP dari Whitelist"
@@ -558,6 +579,7 @@ onMounted(async () => {
             <template #cell(actions)="{ item }">
               <div class="flex items-center gap-1">
                 <button
+                  v-if="canEditWhitelistItem(item)"
                   type="button"
                   class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition cursor-pointer"
                   title="Kelola Otorisasi Desa Aplikasi"
@@ -566,6 +588,7 @@ onMounted(async () => {
                   <SlidersHorizontal class="w-3.5 h-3.5" />
                 </button>
                 <button
+                  v-if="canDeleteWhitelistItem(item)"
                   type="button"
                   class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
                   title="Cabut Otorisasi Desa Ini"

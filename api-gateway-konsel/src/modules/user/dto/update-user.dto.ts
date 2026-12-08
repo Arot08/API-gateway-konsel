@@ -53,6 +53,14 @@ export class UpdateUserDto {
   roleId?: number;
 
   @ApiPropertyOptional({
+    example: 'uuid-organisasi',
+    description: 'ID Master Organisasi / OPD milik pengguna (null untuk melepas)',
+  })
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
+
+  @ApiPropertyOptional({
     example: true,
     description: 'Status akun aktif',
   })

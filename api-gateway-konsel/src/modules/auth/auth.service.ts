@@ -93,6 +93,7 @@ export class AuthService {
         OR: [{ email: identifier }, { username: identifier }],
       },
       include: {
+        organization: true,
         roles: {
           include: {
             role: {
@@ -184,6 +185,9 @@ export class AuthService {
           email: user.email,
           username: user.username,
           fullName: user.fullName,
+          organizationId: user.organizationId ?? null,
+          organizationName: user.organization?.name ?? null,
+          organizationCode: user.organization?.code ?? null,
           roles,
           permissions,
         },

@@ -15,6 +15,7 @@ import { ReferensiModule } from './referensi/referensi.module.js';
 import { AnggaranModule } from './anggaran/anggaran.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ApplicationModule } from './modules/application/application.module.js';
+import { OrganizationModule } from './modules/organization/organization.module.js';
 import { UserModule } from './modules/user/user.module.js';
 
 @Module({
@@ -33,6 +34,7 @@ import { UserModule } from './modules/user/user.module.js';
     DatabaseModule,
     PrismaModule,
     AuthModule,
+    OrganizationModule,
     ApplicationModule,
     UserModule,
     GatewayModule,

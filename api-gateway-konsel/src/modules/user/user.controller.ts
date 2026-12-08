@@ -13,142 +13,136 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiExcludeController,
   ApiOperation,
   ApiParam,
   ApiQuery,
   ApiResponse,
   ApiTags,
-  ApiExcludeController,
 } from '@nestjs/swagger';
-import { Roles } from '../../common/decorators/require-permissions.decorator.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
-import { RolesGuard } from '../../common/guards/roles.guard.js';
+import { ScopesGuard } from '../../common/guards/scopes.guard.js';
+import type { AuthenticatedDashboardUser } from '../../common/utils/permission-scope.util.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserService } from './user.service.js';
+
 @ApiExcludeController()
 @ApiTags('Manajemen Pengguna & Peran Dashboard')
 @ApiBearerAuth('JWT-Auth')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('SUPER_ADMIN')
+@UseGuards(JwtAuthGuard, ScopesGuard)
 @Controller('api/v1')
 export class UserController {
-  constructor(private readonly userService: UserService) { }
+  constructor(private readonly userService: UserService) {}
 
   // -------------------------------------------------------------
   // PENGGUNA (USERS)
   // -------------------------------------------------------------
 
   @Get('users')
+  @RequirePermissions('users:read:own', 'users:read:org', 'users:read:all')
   @ApiOperation({
-    summary: 'Daftar seluruh pengguna dashboard',
-    description:
-      'Mengambil daftar pengguna, peran yang dimiliki, dan hak akses menu yang terhubung. Dapat difilter berdasarkan pencarian kata kunci atau peran.',
+    summary: 'Daftar pengguna dashboard sesuai cakupan scope (own/org/all)',
   })
-  @ApiQuery({
-    name: 'search',
-    required: false,
-    description: 'Pencarian nama, email, atau username',
-  })
-  @ApiQuery({
-    name: 'role',
-    required: false,
-    description: 'Filter berdasarkan nama peran (misal: ADMIN_OPD)',
-  })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'role', required: false })
   async getUsers(
+    @CurrentUser() actor: AuthenticatedDashboardUser,
     @Query('search') search?: string,
     @Query('role') role?: string,
   ) {
-    return this.userService.getUsers(search, role);
+    return this.userService.getUsers(actor, search, role);
   }
 
   @Post('users')
-  @ApiOperation({
-    summary: 'Tambah pengguna dashboard baru',
-    description:
-      'Mendaftarkan pengguna baru ke sistem dashboard API Gateway dan mengaitkannya ke suatu peran.',
-  })
-  @ApiResponse({
-    status: 201,
-    description: 'Pengguna berhasil dibuat.',
-  })
-  async createUser(@Body() dto: CreateUserDto) {
-    return this.userService.createUser(dto);
+  @RequirePermissions('users:create')
+  @ApiOperation({ summary: 'Tambah pengguna dashboard baru' })
+  @ApiResponse({ status: 201, description: 'Pengguna berhasil dibuat.' })
+  async createUser(
+    @Body() dto: CreateUserDto,
+    @CurrentUser() actor: AuthenticatedDashboardUser,
+  ) {
+    return this.userService.createUser(dto, actor);
   }
 
   @Get('users/:id')
+  @RequirePermissions('users:read:own', 'users:read:org', 'users:read:all')
   @ApiOperation({ summary: 'Detail akun pengguna berdasarkan ID' })
   @ApiParam({ name: 'id', description: 'UUID pengguna' })
-  async getUserById(@Param('id') id: string) {
-    return this.userService.getUserById(id);
+  async getUserById(
+    @Param('id') id: string,
+    @CurrentUser() actor: AuthenticatedDashboardUser,
+  ) {
+    return this.userService.getUserById(id, actor);
   }
 
   @Patch('users/:id')
-  @ApiOperation({
-    summary: 'Perbarui data pengguna',
-    description: 'Mengubah nama lengkap, email, username, peran, atau kata sandi pengguna.',
-  })
+  @RequirePermissions('users:update:own', 'users:update:org', 'users:update:all')
+  @ApiOperation({ summary: 'Perbarui data pengguna' })
   @ApiParam({ name: 'id', description: 'UUID pengguna' })
-  async updateUser(@Param('id') id: string, @Body() dto: UpdateUserDto) {
-    return this.userService.updateUser(id, dto);
+  async updateUser(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+    @CurrentUser() actor: AuthenticatedDashboardUser,
+  ) {
+    return this.userService.updateUser(id, dto, actor);
   }
 
   @Patch('users/:id/status')
-  @ApiOperation({
-    summary: 'Ubah status aktif / nonaktif pengguna',
-    description: 'Mengaktifkan atau menonaktifkan akses login pengguna ke portal dashboard.',
-  })
+  @RequirePermissions('users:update:own', 'users:update:org', 'users:update:all')
+  @ApiOperation({ summary: 'Ubah status aktif / nonaktif pengguna' })
   @ApiParam({ name: 'id', description: 'UUID pengguna' })
   async toggleStatus(
     @Param('id') id: string,
     @Body() dto: UpdateUserStatusDto,
+    @CurrentUser() actor: AuthenticatedDashboardUser,
   ) {
-    return this.userService.toggleStatus(id, dto);
+    return this.userService.toggleStatus(id, dto, actor);
   }
 
   @Delete('users/:id')
-  @ApiOperation({
-    summary: 'Hapus pengguna dashboard',
-    description: 'Menghapus akun pengguna dari database operasional.',
-  })
+  @RequirePermissions('users:delete:own', 'users:delete:org', 'users:delete:all')
+  @ApiOperation({ summary: 'Hapus pengguna dashboard' })
   @ApiParam({ name: 'id', description: 'UUID pengguna' })
-  async deleteUser(@Param('id') id: string) {
-    return this.userService.deleteUser(id);
+  async deleteUser(
+    @Param('id') id: string,
+    @CurrentUser() actor: AuthenticatedDashboardUser,
+  ) {
+    return this.userService.deleteUser(id, actor);
   }
 
   // -------------------------------------------------------------
-  // PERAN & HAK AKSES MENU (ROLES & PERMISSIONS)
+  // PERAN & HAK AKSES (ROLES & PERMISSIONS)
   // -------------------------------------------------------------
 
   @Get('roles')
-  @ApiOperation({
-    summary: 'Daftar peran (roles) dan izin menunya',
-    description:
-      'Mengambil daftar seluruh peran di sistem beserta hak akses menu dan jumlah pengguna yang terikat.',
-  })
+  @RequirePermissions(
+    'roles:read:all',
+    'users:read:own',
+    'users:read:org',
+    'users:read:all',
+    'users:create',
+  )
+  @ApiOperation({ summary: 'Daftar peran (roles) dan matriks hak aksesnya' })
   async getRoles() {
     return this.userService.getRoles();
   }
 
   @Post('roles')
-  @ApiOperation({
-    summary: 'Tambah peran baru beserta pilihan izin menunya',
-    description:
-      'Mendefinisikan peran baru dan memilih menu apa saja di client yang dapat diakses oleh peran tersebut.',
-  })
+  @RequirePermissions('roles:create')
+  @ApiOperation({ summary: 'Tambah peran baru beserta matriks hak aksesnya' })
   async createRole(@Body() dto: CreateRoleDto) {
     return this.userService.createRole(dto);
   }
 
   @Put('roles/:id')
-  @ApiOperation({
-    summary: 'Perbarui hak akses menu / izin pada peran',
-    description:
-      'Memperbarui daftar centang menu client yang boleh diakses oleh pemegang peran ini.',
-  })
+  @RequirePermissions('roles:update:all')
+  @ApiOperation({ summary: 'Perbarui matriks hak akses pada peran' })
   @ApiParam({ name: 'id', description: 'ID integer peran' })
   async updateRole(
     @Param('id', ParseIntPipe) id: number,
@@ -158,24 +152,17 @@ export class UserController {
   }
 
   @Delete('roles/:id')
-  @ApiOperation({
-    summary: 'Hapus peran kustom',
-    description:
-      'Menghapus peran kustom yang tidak lagi digunakan dan belum memiliki anggota pengguna.',
-  })
+  @RequirePermissions('roles:delete:all')
+  @ApiOperation({ summary: 'Hapus peran kustom' })
   @ApiParam({ name: 'id', description: 'ID integer peran' })
   async deleteRole(@Param('id', ParseIntPipe) id: number) {
     return this.userService.deleteRole(id);
   }
 
   @Get('permissions')
-  @ApiOperation({
-    summary: 'Daftar seluruh master permission sistem & menu',
-    description:
-      'Mengambil seluruh kode izin termasuk kategori MENU_ACCESS untuk formulir checkbox di client.',
-  })
+  @RequirePermissions('roles:read:all', 'roles:create', 'roles:update:all')
+  @ApiOperation({ summary: 'Daftar seluruh master permission sistem & menu' })
   async getPermissions() {
     return this.userService.getPermissions();
   }
 }
-

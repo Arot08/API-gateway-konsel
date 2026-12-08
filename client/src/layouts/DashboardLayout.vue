@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import {
   LayoutDashboard,
   Layers,
+  Building2,
   ShieldCheck,
   KeyRound,
   Database,
@@ -100,6 +101,12 @@ const menuGroups: NavigationGroup[] = [
   {
     title: 'Tata Kelola Sistem',
     items: [
+      {
+        name: 'Master Organisasi',
+        path: '/organizations',
+        icon: Building2,
+        permission: 'menu:organizations',
+      },
       {
         name: 'Manajemen Pengguna',
         path: '/users',

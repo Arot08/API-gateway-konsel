@@ -431,8 +431,8 @@ onMounted(async () => {
           v-if="app"
           class="flex items-center gap-2 flex-wrap"
         >
-          <!-- SUPER_ADMIN Action Buttons -->
-          <template v-if="authStore.isSuperAdmin">
+          <!-- Approval Action Buttons (berbasis permission applications:approve) -->
+          <template v-if="authStore.can('applications', 'approve')">
             <BaseButton
               v-if="app.status !== 'APPROVED'"
               variant="primary"

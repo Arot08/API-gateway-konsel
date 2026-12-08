@@ -2,6 +2,7 @@ import apiClient from './api';
 import type {
   ClientApplication,
   CreateApplicationPayload,
+  UpdateApplicationPayload,
   RegisterAppResponseData,
   ClientAppIp,
   GatewayApiDefinition,
@@ -39,6 +40,32 @@ export const applicationsService = {
    */
   async getApplicationById(id: string): Promise<ApiResponse<ClientApplication>> {
     const response = await apiClient.get<ApiResponse<ClientApplication>>(
+      `/api/v1/applications/${encodeURIComponent(id)}`,
+    );
+    return response.data;
+  },
+
+  /**
+   * Memperbarui metadata aplikasi eksternal (nama, organisasi, rate limit)
+   * Endpoint: PATCH /api/v1/applications/:id
+   */
+  async updateApplication(
+    id: string,
+    payload: UpdateApplicationPayload,
+  ): Promise<ApiResponse<ClientApplication>> {
+    const response = await apiClient.patch<ApiResponse<ClientApplication>>(
+      `/api/v1/applications/${encodeURIComponent(id)}`,
+      payload,
+    );
+    return response.data;
+  },
+
+  /**
+   * Menghapus aplikasi eksternal
+   * Endpoint: DELETE /api/v1/applications/:id
+   */
+  async deleteApplication(id: string): Promise<ApiResponse<void>> {
+    const response = await apiClient.delete<ApiResponse<void>>(
       `/api/v1/applications/${encodeURIComponent(id)}`,
     );
     return response.data;

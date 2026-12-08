@@ -4,6 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { IsIpOrCidrConstraint } from '../../modules/application/dto/add-ip.dto.js';
 import { AuthService } from '../../modules/auth/auth.service.js';
 import {
+  assertRecordScope,
+  buildOwnershipWhere,
+  resolveScope,
+  type AuthenticatedDashboardUser,
+} from '../utils/permission-scope.util.js';
+import {
   decryptClientSecret,
   encryptClientSecret,
   isEncryptedSecret,
@@ -135,6 +141,66 @@ describe('Security Hardening Verification', () => {
 
       const tampered = `${enc.slice(0, -2)}AA`;
       expect(() => decryptClientSecret(tampered, testKey)).toThrow();
+    });
+  });
+
+  describe('Granular 4-Scope RBAC (none / own / org / all)', () => {
+    const userStaf: AuthenticatedDashboardUser = {
+      id: 'user-1',
+      type: 'DASHBOARD_USER',
+      organizationId: 'org-dpmd',
+      roles: ['STAF_OPD'],
+      permissions: ['applications:read:own', 'applications:update:org'],
+    };
+
+    const userAdmin: AuthenticatedDashboardUser = {
+      id: 'admin-1',
+      type: 'DASHBOARD_USER',
+      organizationId: null,
+      roles: ['SUPER_ADMIN'],
+      permissions: [],
+    };
+
+    it('menyelesaikan scope terpisah antara read, update, dan delete', () => {
+      expect(resolveScope(userStaf, 'applications', 'read')).toBe('own');
+      expect(resolveScope(userStaf, 'applications', 'update')).toBe('org');
+      expect(resolveScope(userStaf, 'applications', 'delete')).toBe('none');
+      expect(resolveScope(userAdmin, 'applications', 'delete')).toBe('all');
+    });
+
+    it('memastikan data lama (organizationId=null & createdByUserId=null) hanya bisa diakses scope all', () => {
+      const legacyRecord = {
+        id: 'app-legacy',
+        organizationId: null,
+        createdByUserId: null,
+      };
+      expect(() => assertRecordScope('own', userStaf, legacyRecord)).toThrow(
+        ForbiddenException,
+      );
+      expect(() => assertRecordScope('org', userStaf, legacyRecord)).toThrow(
+        ForbiddenException,
+      );
+      expect(() =>
+        assertRecordScope('all', userAdmin, legacyRecord),
+      ).not.toThrow();
+    });
+
+    it('memvalidasi akses milik sendiri (own) dan satu organisasi (org) secara akurat', () => {
+      const ownRec = { id: 'a1', organizationId: 'org-dpmd', createdByUserId: 'user-1' };
+      const colleagueRec = { id: 'a2', organizationId: 'org-dpmd', createdByUserId: 'user-2' };
+      const otherOrgRec = { id: 'a3', organizationId: 'org-bappeda', createdByUserId: 'user-3' };
+
+      expect(() => assertRecordScope('own', userStaf, ownRec)).not.toThrow();
+      expect(() => assertRecordScope('own', userStaf, colleagueRec)).toThrow(ForbiddenException);
+      expect(() => assertRecordScope('org', userStaf, colleagueRec)).not.toThrow();
+      expect(() => assertRecordScope('org', userStaf, otherOrgRec)).toThrow(ForbiddenException);
+    });
+
+    it('membangun Prisma where filter sesuai scope', () => {
+      expect(buildOwnershipWhere('all', userAdmin)).toEqual({});
+      expect(buildOwnershipWhere('org', userStaf)).toEqual({ organizationId: 'org-dpmd' });
+      expect(buildOwnershipWhere('own', userStaf)).toEqual({ createdByUserId: 'user-1' });
+      expect(() => buildOwnershipWhere('none', userStaf)).toThrow(ForbiddenException);
     });
   });
 });
